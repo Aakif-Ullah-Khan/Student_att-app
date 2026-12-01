@@ -1,0 +1,878 @@
+import React, { useState } from "react";
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import { Ionicons } from "@expo/vector-icons";
+import { router, useLocalSearchParams, type Href } from "expo-router";
+import { useAuth } from "@/context/auth-context";
+import { useClasses, type AttendanceStatus } from "@/context/classes-context";
+import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
+
+const STATUS_OPTIONS: {
+  value: AttendanceStatus;
+  label: string;
+  activeBg: string;
+  activeBorder: string;
+  activeText: string;
+}[] = [
+  {
+    value: "present",
+    label: "Present",
+    activeBg: "#ECFDF5",
+    activeBorder: "#6EE7B7",
+    activeText: "#047857",
+  },
+  {
+    value: "absent",
+    label: "Absent",
+    activeBg: "#FEF2F2",
+    activeBorder: "#FCA5A5",
+    activeText: "#B91C1C",
+  },
+  {
+    value: "late",
+    label: "Late",
+    activeBg: "#FFFBEB",
+    activeBorder: "#FCD34D",
+    activeText: "#B45309",
+  },
+];
+
+export default function ClassStudentsScreen() {
+  const { classId } = useLocalSearchParams<{ classId: string }>();
+  const resolvedClassId = Array.isArray(classId) ? classId[0] : (classId ?? "");
+
+  const { appSettings } = useAuth();
+  const { getClassById, saveClassAttendance, isLoading, todayDateKey } =
+    useClasses();
+  const classSession = getClassById(resolvedClassId);
+
+  const [draftStatuses, setDraftStatuses] = useState<
+    Record<string, AttendanceStatus>
+  >({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/home" as Href);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["top"]}>
+        <StatusBar style="dark" />
+        <View style={styles.emptyContainer}>
+          <ActivityIndicator size="large" color="#4F46E5" />
+          <Text style={[styles.emptyTitle, { marginTop: 14 }]}>
+            Loading Class Roster...
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!classSession) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["top"]}>
+        <StatusBar style="dark" />
+        <View style={styles.emptyContainer}>
+          <View style={styles.emptyIconCircle}>
+            <Ionicons name="alert-circle-outline" size={32} color="#4F46E5" />
+          </View>
+          <Text style={styles.emptyTitle}>Class Not Assigned</Text>
+          <Text style={styles.emptySubtitle}>
+            This class is either not assigned to your account or has been
+            archived by the administrator.
+          </Text>
+          <Pressable style={styles.emptyBackButton} onPress={handleBack}>
+            <Text style={styles.emptyBackButtonText}>Back to Home</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const availableOptions = appSettings.enableLateStatus
+    ? STATUS_OPTIONS
+    : STATUS_OPTIONS.filter((option) => option.value !== "late");
+
+  const effectiveStudents = classSession.students.map((student) => ({
+    ...student,
+    status: draftStatuses[student.id] ?? student.status,
+  }));
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredStudents = normalizedQuery
+    ? effectiveStudents.filter(
+        (student) =>
+          student.name.toLowerCase().includes(normalizedQuery) ||
+          student.rollNo.toLowerCase().includes(normalizedQuery)
+      )
+    : effectiveStudents;
+
+  const presentCount = effectiveStudents.filter(
+    (student) => student.status === "present"
+  ).length;
+  const absentCount = effectiveStudents.filter(
+    (student) => student.status === "absent"
+  ).length;
+  const lateCount = effectiveStudents.filter(
+    (student) => student.status === "late"
+  ).length;
+
+  const isLocked = classSession.isLocked;
+  const hasStudents = classSession.students.length > 0;
+  const canEdit = !isLocked && hasStudents && !isSaving;
+
+  const handleSelectStatus = (studentId: string, status: AttendanceStatus) => {
+    if (!canEdit) return;
+    setSavedNotice(false);
+    setSaveError(null);
+    setDraftStatuses((prev) => ({
+      ...prev,
+      [studentId]: status,
+    }));
+  };
+
+  const handleMarkAllPresent = () => {
+    if (!canEdit) return;
+    setSavedNotice(false);
+    setSaveError(null);
+    const next: Record<string, AttendanceStatus> = {};
+    for (const student of classSession.students) {
+      next[student.id] = "present";
+    }
+    setDraftStatuses(next);
+  };
+
+  const handleSaveAttendance = async () => {
+    if (!canEdit) return;
+    setSavedNotice(false);
+    setSaveError(null);
+    setIsSaving(true);
+    try {
+      await saveClassAttendance(classSession.id, effectiveStudents);
+      setDraftStatuses({});
+      setSavedNotice(true);
+    } catch (error) {
+      setSaveError(getFirebaseAuthErrorMessage(error));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <StatusBar style="dark" />
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.contentContainer}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Top Bar */}
+        <View style={styles.topBar}>
+          <Pressable
+            onPress={handleBack}
+            style={({ pressed }) => [
+              styles.backButton,
+              pressed && styles.backButtonPressed,
+            ]}
+            hitSlop={8}
+            accessibilityLabel="Back to classes"
+          >
+            <Ionicons name="chevron-back" size={22} color="#334155" />
+          </Pressable>
+
+          <View style={styles.topBarCenter}>
+            <Text style={styles.topBarTitle}>
+              {classSession.name}
+              {classSession.section ? ` (${classSession.section})` : ""}
+            </Text>
+            <Text style={styles.topBarSubtitle}>{classSession.subject}</Text>
+          </View>
+
+          <View style={styles.topBarBadge}>
+            <Text style={styles.topBarBadgeText}>
+              {classSession.studentCount} Students
+            </Text>
+          </View>
+        </View>
+
+        {/* Class Summary Card */}
+        <View style={styles.summaryCard}>
+          <View style={styles.summaryMetaRow}>
+            <View style={styles.summaryMetaItem}>
+              <Ionicons name="calendar-outline" size={14} color="#64748B" />
+              <Text style={styles.summaryMetaText}>{todayDateKey}</Text>
+            </View>
+            <View style={styles.summaryMetaItem}>
+              <Ionicons name="time-outline" size={14} color="#64748B" />
+              <Text style={styles.summaryMetaText}>
+                {classSession.time || "Schedule TBD"}
+              </Text>
+            </View>
+            <View style={styles.summaryMetaItem}>
+              <Ionicons name="location-outline" size={14} color="#64748B" />
+              <Text style={styles.summaryMetaText}>
+                {classSession.room || "Room TBD"}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.countsRow}>
+            <View style={[styles.countPill, { backgroundColor: "#ECFDF5" }]}>
+              <Text style={[styles.countValue, { color: "#047857" }]}>
+                {presentCount}
+              </Text>
+              <Text style={[styles.countLabel, { color: "#047857" }]}>
+                Present
+              </Text>
+            </View>
+
+            <View style={[styles.countPill, { backgroundColor: "#FEF2F2" }]}>
+              <Text style={[styles.countValue, { color: "#B91C1C" }]}>
+                {absentCount}
+              </Text>
+              <Text style={[styles.countLabel, { color: "#B91C1C" }]}>
+                Absent
+              </Text>
+            </View>
+
+            {(appSettings.enableLateStatus || lateCount > 0) && (
+              <View style={[styles.countPill, { backgroundColor: "#FFFBEB" }]}>
+                <Text style={[styles.countValue, { color: "#B45309" }]}>
+                  {lateCount}
+                </Text>
+                <Text style={[styles.countLabel, { color: "#B45309" }]}>
+                  Late
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+
+        {/* Locked Notice */}
+        {isLocked && (
+          <View style={styles.lockedBanner}>
+            <Ionicons name="lock-closed" size={18} color="#475569" />
+            <Text style={styles.lockedBannerText}>
+              Today&apos;s attendance for this class has been locked by your
+              administrator and is read-only.
+            </Text>
+          </View>
+        )}
+
+        {/* Saved Feedback */}
+        {savedNotice && (
+          <View style={styles.savedBanner}>
+            <Ionicons name="checkmark-circle" size={18} color="#047857" />
+            <Text style={styles.savedBannerText}>
+              Attendance saved to Firestore for {classSession.name} (
+              {todayDateKey}).
+            </Text>
+          </View>
+        )}
+
+        {/* Save Error */}
+        {saveError && (
+          <View style={styles.errorBanner}>
+            <Ionicons name="alert-circle" size={18} color="#B91C1C" />
+            <Text style={styles.errorBannerText}>{saveError}</Text>
+          </View>
+        )}
+
+        {/* Search & Mark All Row */}
+        <View style={styles.toolsRow}>
+          <View style={styles.searchContainer}>
+            <Ionicons name="search-outline" size={16} color="#94A3B8" />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search student or roll no..."
+              placeholderTextColor="#94A3B8"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {searchQuery.length > 0 && (
+              <Pressable onPress={() => setSearchQuery("")} hitSlop={6}>
+                <Ionicons name="close-circle" size={16} color="#94A3B8" />
+              </Pressable>
+            )}
+          </View>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.markAllButton,
+              pressed && canEdit && styles.markAllButtonPressed,
+              !canEdit && styles.disabledOpacity,
+            ]}
+            onPress={handleMarkAllPresent}
+            disabled={!canEdit}
+          >
+            <Text style={styles.markAllText}>All Present</Text>
+          </Pressable>
+        </View>
+
+        {/* Students List */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Students List</Text>
+          <Text style={styles.sectionCount}>
+            Showing {filteredStudents.length} of {classSession.students.length}
+          </Text>
+        </View>
+
+        {!classSession.studentsLoaded ? (
+          <View style={styles.noMatchCard}>
+            <ActivityIndicator size="small" color="#4F46E5" />
+            <Text style={[styles.noMatchText, { marginTop: 8 }]}>
+              Loading students from Firestore...
+            </Text>
+          </View>
+        ) : !hasStudents ? (
+          <View style={styles.noMatchCard}>
+            <Ionicons
+              name="people-outline"
+              size={28}
+              color="#64748B"
+              style={{ marginBottom: 6 }}
+            />
+            <Text style={styles.emptyRosterTitle}>No Students Enrolled</Text>
+            <Text style={styles.noMatchText}>
+              Students for this class can only be added by your administrator in
+              the Web Admin Panel.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.studentsList}>
+            {filteredStudents.map((student) => {
+              const initials = student.name
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((part) => part.charAt(0).toUpperCase())
+                .join("") || "S";
+
+              return (
+                <View key={student.id} style={styles.studentCard}>
+                  <View style={styles.studentTopRow}>
+                    <View style={styles.studentInfoRow}>
+                      <View style={styles.studentAvatar}>
+                        <Text style={styles.studentAvatarText}>{initials}</Text>
+                      </View>
+                      <View style={styles.studentTextWrap}>
+                        <Text style={styles.studentName}>{student.name}</Text>
+                        <Text style={styles.studentRoll}>
+                          Roll No. {student.rollNo}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={styles.statusButtonsRow}>
+                    {availableOptions.map((option) => {
+                      const isSelected = student.status === option.value;
+                      return (
+                        <Pressable
+                          key={option.value}
+                          style={[
+                            styles.statusOptionButton,
+                            isSelected && {
+                              backgroundColor: option.activeBg,
+                              borderColor: option.activeBorder,
+                            },
+                            isLocked && styles.disabledOpacity,
+                          ]}
+                          onPress={() =>
+                            handleSelectStatus(student.id, option.value)
+                          }
+                          disabled={!canEdit}
+                        >
+                          <Text
+                            style={[
+                              styles.statusOptionText,
+                              isSelected && {
+                                color: option.activeText,
+                                fontWeight: "700",
+                              },
+                            ]}
+                          >
+                            {option.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              );
+            })}
+
+            {filteredStudents.length === 0 && (
+              <View style={styles.noMatchCard}>
+                <Text style={styles.noMatchText}>
+                  No students match &ldquo;{searchQuery.trim()}&rdquo;.
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Save Button */}
+        <Pressable
+          style={({ pressed }) => [
+            styles.saveButton,
+            pressed && canEdit && styles.saveButtonPressed,
+            !canEdit && styles.saveButtonDisabled,
+          ]}
+          onPress={handleSaveAttendance}
+          disabled={!canEdit}
+        >
+          {isSaving ? (
+            <>
+              <ActivityIndicator color="#FFFFFF" size="small" />
+              <Text style={styles.saveButtonText}>Saving Attendance...</Text>
+            </>
+          ) : (
+            <>
+              <Ionicons
+                name={isLocked ? "lock-closed" : "checkmark-done"}
+                size={18}
+                color="#FFFFFF"
+              />
+              <Text style={styles.saveButtonText}>
+                {isLocked
+                  ? "Attendance Locked by Admin"
+                  : classSession.isMarked
+                    ? `Update ${classSession.name} Attendance`
+                    : `Save ${classSession.name} Attendance`}
+              </Text>
+            </>
+          )}
+        </Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F8FAFC",
+  },
+  scrollView: {
+    flex: 1,
+  },
+  contentContainer: {
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 36,
+  },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
+    gap: 10,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    ...Platform.select({
+      ios: {
+        shadowColor: "#000",
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.05,
+        shadowRadius: 2,
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
+      },
+    }),
+  },
+  backButtonPressed: {
+    backgroundColor: "#F1F5F9",
+    transform: [{ scale: 0.96 }],
+  },
+  topBarCenter: {
+    flex: 1,
+  },
+  topBarTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  topBarSubtitle: {
+    fontSize: 13,
+    color: "#64748B",
+    fontWeight: "500",
+  },
+  topBarBadge: {
+    backgroundColor: "#EEF2FF",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E0E7FF",
+  },
+  topBarBadgeText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#4F46E5",
+  },
+  summaryCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 14,
+    ...Platform.select({
+      ios: {
+        shadowColor: "#0F172A",
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: "0 2px 10px rgba(15,23,42,0.04)",
+      },
+    }),
+  },
+  summaryMetaRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 14,
+    marginBottom: 14,
+  },
+  summaryMetaItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  summaryMetaText: {
+    fontSize: 13,
+    color: "#64748B",
+  },
+  countsRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  countPill: {
+    flex: 1,
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  countValue: {
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  countLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 2,
+  },
+  lockedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F1F5F9",
+    borderColor: "#CBD5E1",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    gap: 8,
+  },
+  lockedBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#334155",
+  },
+  savedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#ECFDF5",
+    borderColor: "#A7F3D0",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    gap: 8,
+  },
+  savedBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#047857",
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECACA",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    gap: 8,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#B91C1C",
+  },
+  toolsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginBottom: 16,
+  },
+  searchContainer: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: "#0F172A",
+  },
+  markAllButton: {
+    backgroundColor: "#EEF2FF",
+    borderWidth: 1,
+    borderColor: "#C7D2FE",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  markAllButtonPressed: {
+    backgroundColor: "#E0E7FF",
+  },
+  markAllText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#4F46E5",
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  sectionCount: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#64748B",
+  },
+  studentsList: {
+    gap: 10,
+    marginBottom: 20,
+  },
+  studentCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+  },
+  studentTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12,
+  },
+  studentInfoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    flex: 1,
+  },
+  studentAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#EEF2FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  studentAvatarText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#4F46E5",
+  },
+  studentTextWrap: {
+    flex: 1,
+  },
+  studentName: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  studentRoll: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  statusButtonsRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  statusOptionButton: {
+    flex: 1,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    backgroundColor: "#F8FAFC",
+    paddingVertical: 8,
+    alignItems: "center",
+  },
+  statusOptionText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#64748B",
+  },
+  noMatchCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 20,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 20,
+  },
+  emptyRosterTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginBottom: 4,
+  },
+  noMatchText: {
+    fontSize: 13,
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 19,
+  },
+  saveButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#4F46E5",
+    borderRadius: 12,
+    paddingVertical: 14,
+    gap: 8,
+    ...Platform.select({
+      ios: {
+        shadowColor: "#4F46E5",
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 3,
+      },
+      web: {
+        boxShadow: "0 4px 12px rgba(79, 70, 229, 0.3)",
+      },
+    }),
+  },
+  saveButtonPressed: {
+    backgroundColor: "#4338CA",
+    transform: [{ scale: 0.99 }],
+  },
+  saveButtonDisabled: {
+    opacity: 0.55,
+  },
+  saveButtonText: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  disabledOpacity: {
+    opacity: 0.55,
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 24,
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: "#EEF2FF",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginBottom: 6,
+  },
+  emptySubtitle: {
+    fontSize: 14,
+    color: "#64748B",
+    textAlign: "center",
+    marginBottom: 20,
+    lineHeight: 20,
+  },
+  emptyBackButton: {
+    backgroundColor: "#4F46E5",
+    borderRadius: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  emptyBackButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+});
