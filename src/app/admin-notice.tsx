@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
+import { LiquidGlassSurface } from "@/components/LiquidGlassSurface";
 import { UserAvatar } from "@/components/UserAvatar";
 import { useAuth } from "@/context/auth-context";
 
@@ -40,10 +41,15 @@ export default function AdminNoticeScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.card}>
-          <View style={styles.badge}>
+          <LiquidGlassSurface
+            glassEffectStyle="regular"
+            tintColor="#EEF2FF"
+            style={styles.badge}
+            fallbackStyle={styles.badgeFallback}
+          >
             <Ionicons name="shield-checkmark" size={14} color="#4F46E5" />
             <Text style={styles.badgeText}>Administrator Account</Text>
-          </View>
+          </LiquidGlassSurface>
 
           <UserAvatar
             size={76}
@@ -132,13 +138,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#EEF2FF",
-    borderColor: "#C7D2FE",
-    borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
     marginBottom: 18,
+  },
+  badgeFallback: {
+    backgroundColor: "#EEF2FF",
+    borderColor: "#C7D2FE",
+    borderWidth: 1,
   },
   badgeText: {
     fontSize: 12,

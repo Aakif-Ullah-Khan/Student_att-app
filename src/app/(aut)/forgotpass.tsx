@@ -12,8 +12,14 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import { Stack, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import {
+  LiquidGlassGroup,
+  LiquidGlassSurface,
+} from "@/components/LiquidGlassSurface";
+import { PlatformSymbol } from "@/components/PlatformSymbol";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
 
@@ -85,29 +91,55 @@ export default function ForgotPasswordScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* Top Bar with Back Button */}
-          <View style={styles.topBar}>
+          <LiquidGlassGroup spacing={12} style={styles.topBar}>
             <Pressable
               onPress={() => (router.canGoBack() ? router.back() : router.push("/login"))}
               style={({ pressed }) => [
-                styles.backButton,
                 pressed && styles.backButtonPressed,
               ]}
               hitSlop={8}
             >
-              <Text style={styles.backButtonIcon}>‹</Text>
+              <LiquidGlassSurface
+                glassEffectStyle="regular"
+                isInteractive
+                style={styles.backButton}
+                fallbackStyle={styles.backButtonFallback}
+              >
+                <PlatformSymbol
+                  sf="chevron.left"
+                  ionicon="chevron-back"
+                  size={20}
+                  color="#334155"
+                />
+              </LiquidGlassSurface>
             </Pressable>
-            <View style={styles.badgeContainer}>
+            <LiquidGlassSurface
+              glassEffectStyle="regular"
+              tintColor="#EEF2FF"
+              style={styles.badgeContainer}
+              fallbackStyle={styles.badgeContainerFallback}
+            >
               <Text style={styles.badgeText}>Account Recovery</Text>
-            </View>
-          </View>
+            </LiquidGlassSurface>
+          </LiquidGlassGroup>
 
           {!isSubmitted ? (
             <>
               {/* Header Title Section */}
               <View style={styles.header}>
-                <View style={styles.logoCircle}>
-                  <Text style={styles.logoIcon}>🔑</Text>
-                </View>
+                <LiquidGlassSurface
+                  glassEffectStyle="regular"
+                  tintColor="#EEF2FF"
+                  style={styles.logoCircle}
+                  fallbackStyle={styles.logoCircleFallback}
+                >
+                  <PlatformSymbol
+                    sf="key.fill"
+                    ionicon="key"
+                    size={30}
+                    color="#4F46E5"
+                  />
+                </LiquidGlassSurface>
                 <Text style={styles.title}>Forgot Password?</Text>
                 <Text style={styles.subtitle}>
                   Enter your registered email address to receive a secure password reset link.
@@ -117,7 +149,12 @@ export default function ForgotPasswordScreen() {
               {/* Error Banner */}
               {errorMessage && (
                 <View style={styles.errorBanner}>
-                  <Text style={styles.errorIcon}>⚠️</Text>
+                  <PlatformSymbol
+                    sf="exclamationmark.triangle.fill"
+                    ionicon="warning"
+                    size={17}
+                    color="#B91C1C"
+                  />
                   <Text style={styles.errorMessage}>{errorMessage}</Text>
                 </View>
               )}
@@ -144,7 +181,11 @@ export default function ForgotPasswordScreen() {
 
                 {/* Helpful Instruction Tip */}
                 <View style={styles.infoTipBox}>
-                  <Text style={styles.infoTipIcon}>ℹ️</Text>
+                  <Ionicons
+                    name="information-circle"
+                    size={16}
+                    color="#4F46E5"
+                  />
                   <Text style={styles.infoTipText}>
                     Password reset instructions will be sent to registered teacher or admin accounts and expire after a short period.
                   </Text>
@@ -174,9 +215,19 @@ export default function ForgotPasswordScreen() {
           ) : (
             /* Success Card State */
             <View style={styles.successCard}>
-              <View style={styles.successIconCircle}>
-                <Text style={styles.successIcon}>✉️</Text>
-              </View>
+              <LiquidGlassSurface
+                glassEffectStyle="regular"
+                tintColor="#ECFDF5"
+                style={styles.successIconCircle}
+                fallbackStyle={styles.successIconCircleFallback}
+              >
+                <PlatformSymbol
+                  sf="envelope.badge.fill"
+                  ionicon="mail"
+                  size={32}
+                  color="#059669"
+                />
+              </LiquidGlassSurface>
               <Text style={styles.successTitle}>Check Your Email</Text>
               <Text style={styles.successSubtitle}>
                 We&apos;ve sent recovery instructions to:
@@ -257,9 +308,11 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
+  },
+  backButtonFallback: {
+    backgroundColor: "#FFFFFF",
     borderWidth: 1,
     borderColor: "#E2E8F0",
     ...Platform.select({
@@ -278,20 +331,16 @@ const styles = StyleSheet.create({
     }),
   },
   backButtonPressed: {
-    backgroundColor: "#F1F5F9",
+    opacity: 0.8,
     transform: [{ scale: 0.96 }],
   },
-  backButtonIcon: {
-    fontSize: 28,
-    fontWeight: "300",
-    color: "#334155",
-    marginTop: -3,
-  },
   badgeContainer: {
-    backgroundColor: "#EEF2FF",
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
+  },
+  badgeContainerFallback: {
+    backgroundColor: "#EEF2FF",
     borderWidth: 1,
     borderColor: "#E0E7FF",
   },
@@ -309,15 +358,14 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: "#EEF2FF",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 12,
+  },
+  logoCircleFallback: {
+    backgroundColor: "#EEF2FF",
     borderWidth: 1.5,
     borderColor: "#C7D2FE",
-  },
-  logoIcon: {
-    fontSize: 32,
   },
   title: {
     fontSize: 26,
@@ -344,9 +392,6 @@ const styles = StyleSheet.create({
     borderColor: "#FECACA",
     marginBottom: 16,
     gap: 8,
-  },
-  errorIcon: {
-    fontSize: 16,
   },
   errorMessage: {
     flex: 1,
@@ -402,10 +447,6 @@ const styles = StyleSheet.create({
     marginBottom: 20,
     gap: 8,
     alignItems: "flex-start",
-  },
-  infoTipIcon: {
-    fontSize: 14,
-    marginTop: 1,
   },
   infoTipText: {
     flex: 1,
@@ -478,15 +519,14 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: "#ECFDF5",
-    borderWidth: 1.5,
-    borderColor: "#A7F3D0",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 16,
   },
-  successIcon: {
-    fontSize: 34,
+  successIconCircleFallback: {
+    backgroundColor: "#ECFDF5",
+    borderWidth: 1.5,
+    borderColor: "#A7F3D0",
   },
   successTitle: {
     fontSize: 22,

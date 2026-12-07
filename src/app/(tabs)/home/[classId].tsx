@@ -12,7 +12,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
-import { router, useLocalSearchParams, type Href } from "expo-router";
+import { Stack, router, useLocalSearchParams, type Href } from "expo-router";
+import { supportsLiquidGlass } from "@/components/LiquidGlassSurface";
 import { useAuth } from "@/context/auth-context";
 import { useClasses, type AttendanceStatus } from "@/context/classes-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
@@ -64,6 +65,9 @@ export default function ClassStudentsScreen() {
   const [savedNotice, setSavedNotice] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const isIos = Platform.OS === "ios";
+  const useGlass = supportsLiquidGlass();
+
   const handleBack = () => {
     if (router.canGoBack()) {
       router.back();
@@ -74,36 +78,66 @@ export default function ClassStudentsScreen() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <StatusBar style="dark" />
-        <View style={styles.emptyContainer}>
-          <ActivityIndicator size="large" color="#4F46E5" />
-          <Text style={[styles.emptyTitle, { marginTop: 14 }]}>
-            Loading Class Roster...
-          </Text>
-        </View>
-      </SafeAreaView>
+      <View style={styles.safeArea}>
+        {isIos ? (
+          <>
+            <Stack.Header
+              transparent
+              blurEffect={!useGlass ? "systemChromeMaterial" : undefined}
+              style={{ color: "#4F46E5", shadowColor: "transparent" }}
+            />
+            <Stack.Title>Loading...</Stack.Title>
+          </>
+        ) : null}
+        <SafeAreaView
+          style={styles.safeArea}
+          edges={isIos ? [] : ["top"]}
+        >
+          <StatusBar style="dark" />
+          <View style={styles.emptyContainer}>
+            <ActivityIndicator size="large" color="#4F46E5" />
+            <Text style={[styles.emptyTitle, { marginTop: 14 }]}>
+              Loading Class Roster...
+            </Text>
+          </View>
+        </SafeAreaView>
+      </View>
     );
   }
 
   if (!classSession) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <StatusBar style="dark" />
-        <View style={styles.emptyContainer}>
-          <View style={styles.emptyIconCircle}>
-            <Ionicons name="alert-circle-outline" size={32} color="#4F46E5" />
+      <View style={styles.safeArea}>
+        {isIos ? (
+          <>
+            <Stack.Header
+              transparent
+              blurEffect={!useGlass ? "systemChromeMaterial" : undefined}
+              style={{ color: "#4F46E5", shadowColor: "transparent" }}
+            />
+            <Stack.Title>Class Not Assigned</Stack.Title>
+          </>
+        ) : null}
+        <SafeAreaView
+          style={styles.safeArea}
+          edges={isIos ? [] : ["top"]}
+        >
+          <StatusBar style="dark" />
+          <View style={styles.emptyContainer}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="alert-circle-outline" size={32} color="#4F46E5" />
+            </View>
+            <Text style={styles.emptyTitle}>Class Not Assigned</Text>
+            <Text style={styles.emptySubtitle}>
+              This class is either not assigned to your account or has been
+              archived by the administrator.
+            </Text>
+            <Pressable style={styles.emptyBackButton} onPress={handleBack}>
+              <Text style={styles.emptyBackButtonText}>Back to Home</Text>
+            </Pressable>
           </View>
-          <Text style={styles.emptyTitle}>Class Not Assigned</Text>
-          <Text style={styles.emptySubtitle}>
-            This class is either not assigned to your account or has been
-            archived by the administrator.
-          </Text>
-          <Pressable style={styles.emptyBackButton} onPress={handleBack}>
-            <Text style={styles.emptyBackButtonText}>Back to Home</Text>
-          </Pressable>
-        </View>
-      </SafeAreaView>
+        </SafeAreaView>
+      </View>
     );
   }
 
@@ -138,6 +172,7 @@ export default function ClassStudentsScreen() {
   const isLocked = classSession.isLocked;
   const hasStudents = classSession.students.length > 0;
   const canEdit = !isLocked && hasStudents && !isSaving;
+  const hasDraftChanges = Object.keys(draftStatuses).length > 0;
 
   const handleSelectStatus = (studentId: string, status: AttendanceStatus) => {
     if (!canEdit) return;
@@ -160,6 +195,13 @@ export default function ClassStudentsScreen() {
     setDraftStatuses(next);
   };
 
+  const handleResetChanges = () => {
+    if (!canEdit || !hasDraftChanges) return;
+    setSavedNotice(false);
+    setSaveError(null);
+    setDraftStatuses({});
+  };
+
   const handleSaveAttendance = async () => {
     if (!canEdit) return;
     setSavedNotice(false);
@@ -176,46 +218,70 @@ export default function ClassStudentsScreen() {
     }
   };
 
-  return (
-    <SafeAreaView style={styles.safeArea} edges={["top"]}>
-      <StatusBar style="dark" />
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.contentContainer}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Top Bar */}
-        <View style={styles.topBar}>
-          <Pressable
-            onPress={handleBack}
-            style={({ pressed }) => [
-              styles.backButton,
-              pressed && styles.backButtonPressed,
-            ]}
-            hitSlop={8}
-            accessibilityLabel="Back to classes"
-          >
-            <Ionicons name="chevron-back" size={22} color="#334155" />
-          </Pressable>
+  const classTitle = classSession.section
+    ? `${classSession.name} (${classSession.section})`
+    : classSession.name;
 
-          <View style={styles.topBarCenter}>
-            <Text style={styles.topBarTitle}>
-              {classSession.name}
-              {classSession.section ? ` (${classSession.section})` : ""}
-            </Text>
-            <Text style={styles.topBarSubtitle}>{classSession.subject}</Text>
-          </View>
+  const iosSaveLabel = isSaving
+    ? "Saving..."
+    : isLocked
+      ? "Locked"
+      : classSession.isMarked
+        ? "Update"
+        : "Save";
 
-          <View style={styles.topBarBadge}>
-            <Text style={styles.topBarBadgeText}>
-              {classSession.studentCount} Students
-            </Text>
+  const scrollView = (
+    <ScrollView
+      style={[styles.scrollView, isIos && styles.scrollViewIos]}
+      contentContainerStyle={[
+        styles.contentContainer,
+        isIos && styles.contentContainerIos,
+      ]}
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+        {/* Top Bar (Android & Web; iOS uses native Liquid Glass Stack.Header) */}
+        {!isIos && (
+          <View style={styles.topBar}>
+            <Pressable
+              onPress={handleBack}
+              style={({ pressed }) => [
+                styles.backButton,
+                pressed && styles.backButtonPressed,
+              ]}
+              hitSlop={8}
+              accessibilityLabel="Back to classes"
+            >
+              <Ionicons name="chevron-back" size={22} color="#334155" />
+            </Pressable>
+
+            <View style={styles.topBarCenter}>
+              <Text style={styles.topBarTitle}>{classTitle}</Text>
+              <Text style={styles.topBarSubtitle}>{classSession.subject}</Text>
+            </View>
+
+            <View style={styles.topBarBadge}>
+              <Text style={styles.topBarBadgeText}>
+                {classSession.studentCount} Students
+              </Text>
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Class Summary Card */}
         <View style={styles.summaryCard}>
+          {isIos && (
+            <View style={styles.iosSubheaderRow}>
+              <Text style={styles.iosSubjectText}>{classSession.subject}</Text>
+              <View style={styles.topBarBadge}>
+                <Text style={styles.topBarBadgeText}>
+                  {classSession.studentCount} Students
+                </Text>
+              </View>
+            </View>
+          )}
+
           <View style={styles.summaryMetaRow}>
             <View style={styles.summaryMetaItem}>
               <Ionicons name="calendar-outline" size={14} color="#64748B" />
@@ -297,38 +363,40 @@ export default function ClassStudentsScreen() {
           </View>
         )}
 
-        {/* Search & Mark All Row */}
-        <View style={styles.toolsRow}>
-          <View style={styles.searchContainer}>
-            <Ionicons name="search-outline" size={16} color="#94A3B8" />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search student or roll no..."
-              placeholderTextColor="#94A3B8"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            {searchQuery.length > 0 && (
-              <Pressable onPress={() => setSearchQuery("")} hitSlop={6}>
-                <Ionicons name="close-circle" size={16} color="#94A3B8" />
-              </Pressable>
-            )}
-          </View>
+        {/* Search & Mark All Row (Android & Web; iOS uses native SearchBar & Toolbar) */}
+        {!isIos && (
+          <View style={styles.toolsRow}>
+            <View style={styles.searchContainer}>
+              <Ionicons name="search-outline" size={16} color="#94A3B8" />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search student or roll no..."
+                placeholderTextColor="#94A3B8"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              {searchQuery.length > 0 && (
+                <Pressable onPress={() => setSearchQuery("")} hitSlop={6}>
+                  <Ionicons name="close-circle" size={16} color="#94A3B8" />
+                </Pressable>
+              )}
+            </View>
 
-          <Pressable
-            style={({ pressed }) => [
-              styles.markAllButton,
-              pressed && canEdit && styles.markAllButtonPressed,
-              !canEdit && styles.disabledOpacity,
-            ]}
-            onPress={handleMarkAllPresent}
-            disabled={!canEdit}
-          >
-            <Text style={styles.markAllText}>All Present</Text>
-          </Pressable>
-        </View>
+            <Pressable
+              style={({ pressed }) => [
+                styles.markAllButton,
+                pressed && canEdit && styles.markAllButtonPressed,
+                !canEdit && styles.disabledOpacity,
+              ]}
+              onPress={handleMarkAllPresent}
+              disabled={!canEdit}
+            >
+              <Text style={styles.markAllText}>All Present</Text>
+            </Pressable>
+          </View>
+        )}
 
         {/* Students List */}
         <View style={styles.sectionHeader}>
@@ -362,12 +430,13 @@ export default function ClassStudentsScreen() {
         ) : (
           <View style={styles.studentsList}>
             {filteredStudents.map((student) => {
-              const initials = student.name
-                .split(/\s+/)
-                .filter(Boolean)
-                .slice(0, 2)
-                .map((part) => part.charAt(0).toUpperCase())
-                .join("") || "S";
+              const initials =
+                student.name
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((part) => part.charAt(0).toUpperCase())
+                  .join("") || "S";
 
               return (
                 <View key={student.id} style={styles.studentCard}>
@@ -433,39 +502,101 @@ export default function ClassStudentsScreen() {
           </View>
         )}
 
-        {/* Save Button */}
-        <Pressable
-          style={({ pressed }) => [
-            styles.saveButton,
-            pressed && canEdit && styles.saveButtonPressed,
-            !canEdit && styles.saveButtonDisabled,
-          ]}
-          onPress={handleSaveAttendance}
-          disabled={!canEdit}
-        >
-          {isSaving ? (
-            <>
-              <ActivityIndicator color="#FFFFFF" size="small" />
-              <Text style={styles.saveButtonText}>Saving Attendance...</Text>
-            </>
-          ) : (
-            <>
-              <Ionicons
-                name={isLocked ? "lock-closed" : "checkmark-done"}
-                size={18}
-                color="#FFFFFF"
-              />
-              <Text style={styles.saveButtonText}>
-                {isLocked
-                  ? "Attendance Locked by Admin"
-                  : classSession.isMarked
-                    ? `Update ${classSession.name} Attendance`
-                    : `Save ${classSession.name} Attendance`}
-              </Text>
-            </>
-          )}
-        </Pressable>
+        {/* Save Button (Android & Web; iOS uses native floating Liquid Glass bottom toolbar) */}
+        {!isIos && (
+          <Pressable
+            style={({ pressed }) => [
+              styles.saveButton,
+              pressed && canEdit && styles.saveButtonPressed,
+              !canEdit && styles.saveButtonDisabled,
+            ]}
+            onPress={handleSaveAttendance}
+            disabled={!canEdit}
+          >
+            {isSaving ? (
+              <>
+                <ActivityIndicator color="#FFFFFF" size="small" />
+                <Text style={styles.saveButtonText}>Saving Attendance...</Text>
+              </>
+            ) : (
+              <>
+                <Ionicons
+                  name={isLocked ? "lock-closed" : "checkmark-done"}
+                  size={18}
+                  color="#FFFFFF"
+                />
+                <Text style={styles.saveButtonText}>
+                  {isLocked
+                    ? "Attendance Locked by Admin"
+                    : classSession.isMarked
+                      ? `Update ${classSession.name} Attendance`
+                      : `Save ${classSession.name} Attendance`}
+                </Text>
+              </>
+            )}
+          </Pressable>
+        )}
       </ScrollView>
+  );
+
+  if (isIos) {
+    return (
+      <>
+        <Stack.Header
+          transparent
+          blurEffect={!useGlass ? "systemChromeMaterial" : undefined}
+          style={{ color: "#4F46E5", shadowColor: "transparent" }}
+        />
+        <Stack.Title>{classTitle}</Stack.Title>
+        <Stack.SearchBar
+          placeholder="Search student or roll no..."
+          tintColor="#4F46E5"
+          onChangeText={(event) => setSearchQuery(event.nativeEvent.text)}
+          onCancelButtonPress={() => setSearchQuery("")}
+        />
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Menu
+            icon="ellipsis.circle"
+            accessibilityLabel="Attendance actions"
+          >
+            <Stack.Toolbar.MenuAction
+              icon="checkmark.circle"
+              disabled={!canEdit}
+              onPress={handleMarkAllPresent}
+            >
+              Mark All Present
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction
+              icon="arrow.clockwise"
+              disabled={!canEdit || !hasDraftChanges}
+              onPress={handleResetChanges}
+            >
+              Reset Changes
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
+        </Stack.Toolbar>
+        <StatusBar style="dark" />
+        {scrollView}
+        <Stack.Toolbar placement="bottom">
+          <Stack.Toolbar.SearchBarSlot />
+          <Stack.Toolbar.Spacer />
+          <Stack.Toolbar.Button
+            variant="prominent"
+            tintColor="#4F46E5"
+            disabled={!canEdit}
+            onPress={handleSaveAttendance}
+          >
+            {iosSaveLabel}
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      </>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <StatusBar style="dark" />
+      {scrollView}
     </SafeAreaView>
   );
 }
@@ -478,11 +609,18 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
+  scrollViewIos: {
+    backgroundColor: "#F8FAFC",
+  },
   contentContainer: {
     flexGrow: 1,
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 36,
+  },
+  contentContainerIos: {
+    paddingTop: 10,
+    paddingBottom: 24,
   },
   topBar: {
     flexDirection: "row",
@@ -544,6 +682,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
     color: "#4F46E5",
+  },
+  iosSubheaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+    gap: 8,
+  },
+  iosSubjectText: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#0F172A",
+    flex: 1,
   },
   summaryCard: {
     backgroundColor: "#FFFFFF",

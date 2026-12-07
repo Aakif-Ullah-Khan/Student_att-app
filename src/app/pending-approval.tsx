@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
+import { LiquidGlassSurface } from "@/components/LiquidGlassSurface";
 import { UserAvatar } from "@/components/UserAvatar";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
@@ -99,13 +100,15 @@ export default function PendingApprovalScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.card}>
-          <View
-            style={[
-              styles.statusPill,
+          <LiquidGlassSurface
+            glassEffectStyle="regular"
+            tintColor={isRejected || isSuspended ? "#FEF2F2" : "#FFFBEB"}
+            style={styles.statusPill}
+            fallbackStyle={
               isRejected || isSuspended
                 ? styles.statusPillDanger
-                : styles.statusPillPending,
-            ]}
+                : styles.statusPillPending
+            }
           >
             <Ionicons
               name={
@@ -124,7 +127,7 @@ export default function PendingApprovalScreen() {
             >
               {badgeText}
             </Text>
-          </View>
+          </LiquidGlassSurface>
 
           <UserAvatar
             size={76}

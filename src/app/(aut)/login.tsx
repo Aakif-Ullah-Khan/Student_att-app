@@ -13,6 +13,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { LiquidGlassSurface } from "@/components/LiquidGlassSurface";
+import { PlatformSymbol } from "@/components/PlatformSymbol";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
 
@@ -79,16 +81,31 @@ export default function LoginScreen() {
         >
           {/* Top Bar */}
           <View style={styles.topBar}>
-            <View style={styles.brandTag}>
+            <LiquidGlassSurface
+              glassEffectStyle="regular"
+              tintColor="#EEF2FF"
+              style={styles.brandTag}
+              fallbackStyle={styles.brandTagFallback}
+            >
               <Text style={styles.brandTagText}>Teacher Attendance Portal</Text>
-            </View>
+            </LiquidGlassSurface>
           </View>
 
           {/* Header Title Section */}
           <View style={styles.header}>
-            <View style={styles.logoCircle}>
-              <Text style={styles.logoIcon}>👨‍🏫</Text>
-            </View>
+            <LiquidGlassSurface
+              glassEffectStyle="regular"
+              tintColor="#EEF2FF"
+              style={styles.logoCircle}
+              fallbackStyle={styles.logoCircleFallback}
+            >
+              <PlatformSymbol
+                sf="graduationcap.fill"
+                ionicon="school"
+                size={32}
+                color="#4F46E5"
+              />
+            </LiquidGlassSurface>
             <Text style={styles.title}>Welcome Back</Text>
             <Text style={styles.subtitle}>
               Sign in to take attendance and manage your class records
@@ -98,7 +115,12 @@ export default function LoginScreen() {
           {/* Error Banner */}
           {errorMessage && (
             <View style={styles.errorBanner}>
-              <Text style={styles.errorIcon}>⚠️</Text>
+              <PlatformSymbol
+                sf="exclamationmark.triangle.fill"
+                ionicon="warning"
+                size={17}
+                color="#B91C1C"
+              />
               <Text style={styles.errorMessage}>{errorMessage}</Text>
             </View>
           )}
@@ -233,10 +255,12 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   brandTag: {
-    backgroundColor: "#EEF2FF",
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 20,
+  },
+  brandTagFallback: {
+    backgroundColor: "#EEF2FF",
     borderWidth: 1,
     borderColor: "#E0E7FF",
   },
@@ -254,15 +278,14 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: "#EEF2FF",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 12,
+  },
+  logoCircleFallback: {
+    backgroundColor: "#EEF2FF",
     borderWidth: 1.5,
     borderColor: "#C7D2FE",
-  },
-  logoIcon: {
-    fontSize: 34,
   },
   title: {
     fontSize: 26,
@@ -289,9 +312,6 @@ const styles = StyleSheet.create({
     borderColor: "#FECACA",
     marginBottom: 16,
     gap: 8,
-  },
-  errorIcon: {
-    fontSize: 16,
   },
   errorMessage: {
     flex: 1,

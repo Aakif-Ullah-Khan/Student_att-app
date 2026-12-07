@@ -13,7 +13,11 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
-import { router, type Href } from "expo-router";
+import { Stack, router, type Href } from "expo-router";
+import {
+  LiquidGlassSurface,
+  supportsLiquidGlass,
+} from "@/components/LiquidGlassSurface";
 import { UserAvatar } from "@/components/UserAvatar";
 import { formatRoleLabel, useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
@@ -111,39 +115,43 @@ export default function EditProfileScreen() {
     }
   };
 
-  return (
-    <SafeAreaView style={styles.safeArea} edges={["top"]}>
-      <StatusBar style="dark" />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.keyboardAvoid}
-      >
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={styles.contentContainer}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Top Navigation Header */}
-          <View style={styles.topBar}>
-            <Pressable
-              onPress={handleBack}
-              style={({ pressed }) => [
-                styles.backButton,
-                pressed && styles.backButtonPressed,
-              ]}
-              hitSlop={8}
-              accessibilityLabel="Go back"
-            >
-              <Ionicons name="chevron-back" size={22} color="#334155" />
-            </Pressable>
-            <Text style={styles.topBarTitle}>Edit Profile</Text>
-            <View style={styles.topBarSpacer}>
-              {isLoadingProfile && (
-                <ActivityIndicator size="small" color="#4F46E5" />
-              )}
+  const isIos = Platform.OS === "ios";
+  const useGlass = supportsLiquidGlass();
+
+  const scrollView = (
+    <ScrollView
+      style={[styles.scrollView, isIos && styles.scrollViewIos]}
+      contentContainerStyle={[
+        styles.contentContainer,
+        isIos && styles.contentContainerIos,
+      ]}
+      contentInsetAdjustmentBehavior="automatic"
+      automaticallyAdjustKeyboardInsets={isIos}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+          {/* Top Navigation Header (Android & Web; iOS uses native Liquid Glass Stack.Header) */}
+          {!isIos && (
+            <View style={styles.topBar}>
+              <Pressable
+                onPress={handleBack}
+                style={({ pressed }) => [
+                  styles.backButton,
+                  pressed && styles.backButtonPressed,
+                ]}
+                hitSlop={8}
+                accessibilityLabel="Go back"
+              >
+                <Ionicons name="chevron-back" size={22} color="#334155" />
+              </Pressable>
+              <Text style={styles.topBarTitle}>Edit Profile</Text>
+              <View style={styles.topBarSpacer}>
+                {isLoadingProfile && (
+                  <ActivityIndicator size="small" color="#4F46E5" />
+                )}
+              </View>
             </View>
-          </View>
+          )}
 
           {/* Avatar Preview Card */}
           <View style={styles.previewCard}>
@@ -156,7 +164,12 @@ export default function EditProfileScreen() {
             />
             <Text style={styles.previewName}>{name.trim() || "Teacher"}</Text>
             <View style={styles.previewMetaRow}>
-              <View style={styles.rolePill}>
+              <LiquidGlassSurface
+                glassEffectStyle="regular"
+                tintColor="#EEF2FF"
+                style={styles.rolePill}
+                fallbackStyle={styles.rolePillFallback}
+              >
                 <Ionicons
                   name={
                     role === "admin"
@@ -167,7 +180,7 @@ export default function EditProfileScreen() {
                   color="#4F46E5"
                 />
                 <Text style={styles.rolePillText}>{roleLabel}</Text>
-              </View>
+              </LiquidGlassSurface>
               {accountEmail ? (
                 <Text style={styles.previewEmail} numberOfLines={1}>
                   {accountEmail}
@@ -266,12 +279,44 @@ export default function EditProfileScreen() {
                     <Text style={styles.saveButtonText}>Saving...</Text>
                   </View>
                 ) : (
-                  <Text style={styles.saveButtonText}>Save Changes</Text>
-                )}
-              </Pressable>
-            </View>
-          </View>
-        </ScrollView>
+              <Text style={styles.saveButtonText}>Save Changes</Text>
+            )}
+          </Pressable>
+        </View>
+      </View>
+    </ScrollView>
+  );
+
+  if (isIos) {
+    return (
+      <>
+        <Stack.Header
+          transparent
+          blurEffect={!useGlass ? "systemChromeMaterial" : undefined}
+          style={{ color: "#4F46E5", shadowColor: "transparent" }}
+        />
+        <Stack.Title>Edit Profile</Stack.Title>
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button
+            variant="prominent"
+            tintColor="#4F46E5"
+            disabled={isSaving || !hasChanges}
+            onPress={handleSave}
+          >
+            {isSaving ? "Saving..." : "Save"}
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+        <StatusBar style="dark" />
+        {scrollView}
+      </>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <StatusBar style="dark" />
+      <KeyboardAvoidingView style={styles.keyboardAvoid}>
+        {scrollView}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -288,11 +333,17 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
+  scrollViewIos: {
+    backgroundColor: "#F8FAFC",
+  },
   contentContainer: {
     flexGrow: 1,
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 40,
+  },
+  contentContainerIos: {
+    paddingTop: 10,
   },
   topBar: {
     flexDirection: "row",
@@ -382,10 +433,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#EEF2FF",
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 16,
+  },
+  rolePillFallback: {
+    backgroundColor: "#EEF2FF",
   },
   rolePillText: {
     fontSize: 12,

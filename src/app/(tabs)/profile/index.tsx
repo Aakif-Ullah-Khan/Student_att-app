@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -12,7 +13,16 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
-import { router, type Href } from "expo-router";
+import { Stack, router, type Href } from "expo-router";
+import {
+  LiquidGlassGroup,
+  LiquidGlassSurface,
+  supportsLiquidGlass,
+} from "@/components/LiquidGlassSurface";
+import {
+  NativeMoreMenu,
+  type NativeMenuActionItem,
+} from "@/components/NativeMoreMenu";
 import { UserAvatar } from "@/components/UserAvatar";
 import { formatRoleLabel, useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
@@ -34,6 +44,9 @@ export default function ProfileScreen() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  const isIos = Platform.OS === "ios";
+  const useGlass = supportsLiquidGlass();
 
   const handleOpenEditProfile = () => {
     setFeedback(null);
@@ -81,22 +94,123 @@ export default function ProfileScreen() {
     }
   };
 
-  return (
-    <SafeAreaView style={styles.safeArea} edges={["top"]}>
-      <StatusBar style="dark" />
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.contentContainer}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={styles.pageHeader}>
-          <Text style={styles.pageTitle}>Profile</Text>
-          <View style={styles.roleBadge}>
-            <Text style={styles.roleBadgeText}>{roleLabel} Portal</Text>
+  const confirmSignOut = () => {
+    if (Platform.OS === "web") {
+      if (globalThis.confirm?.("Are you sure you want to sign out?") ?? true) {
+        void handleSignOut();
+      }
+      return;
+    }
+
+    Alert.alert("Sign Out", "Are you sure you want to sign out of your account?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign Out",
+        style: "destructive",
+        onPress: () => {
+          void handleSignOut();
+        },
+      },
+    ]);
+  };
+
+  const handleResetPreferences = () => {
+    setRemindersEnabled(true);
+    setDailySummaryEnabled(true);
+    setFeedback({
+      type: "success",
+      text: "Settings preferences restored to default.",
+    });
+  };
+
+  const settingsMenuActions: NativeMenuActionItem[] = [
+    {
+      id: "edit-profile",
+      title: "Edit Profile",
+      sfSymbol: "person.crop.circle",
+      ionicon: "person-outline",
+      onPress: handleOpenEditProfile,
+    },
+    {
+      id: "preferences-section",
+      title: "Notifications",
+      displayInline: true,
+      subactions: [
+        {
+          id: "toggle-reminders",
+          title: "Class Reminders",
+          sfSymbol: "bell",
+          ionicon: "notifications-outline",
+          checked: remindersEnabled,
+          onPress: () => setRemindersEnabled((prev) => !prev),
+        },
+        {
+          id: "toggle-daily-summary",
+          title: "Daily Attendance Summary",
+          sfSymbol: "doc.text",
+          ionicon: "document-text-outline",
+          checked: dailySummaryEnabled,
+          onPress: () => setDailySummaryEnabled((prev) => !prev),
+        },
+        {
+          id: "reset-preferences",
+          title: "Reset Preferences",
+          sfSymbol: "arrow.counterclockwise",
+          ionicon: "refresh-outline",
+          disabled: remindersEnabled && dailySummaryEnabled,
+          onPress: handleResetPreferences,
+        },
+      ],
+    },
+    {
+      id: "security-section",
+      title: "Account",
+      displayInline: true,
+      subactions: [
+        {
+          id: "send-password-reset",
+          title: "Send Password Reset Email",
+          sfSymbol: "key",
+          ionicon: "key-outline",
+          disabled: isResettingPassword || !user?.email,
+          onPress: () => {
+            void handlePasswordReset();
+          },
+        },
+        {
+          id: "sign-out",
+          title: "Sign Out",
+          sfSymbol: "rectangle.portrait.and.arrow.right",
+          ionicon: "log-out-outline",
+          destructive: true,
+          disabled: isSigningOut,
+          onPress: confirmSignOut,
+        },
+      ],
+    },
+  ];
+
+  const scrollView = (
+    <ScrollView
+      style={[styles.scrollView, isIos && styles.scrollViewIos]}
+      contentContainerStyle={[
+        styles.contentContainer,
+        isIos && styles.contentContainerIos,
+      ]}
+      contentInsetAdjustmentBehavior="automatic"
+      alwaysBounceVertical={isIos}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+        {/* Header (Android & Web; iOS uses native Large Title Liquid Glass header) */}
+        {!isIos && (
+          <View style={styles.pageHeader}>
+            <Text style={styles.pageTitle}>Profile</Text>
+            <View style={styles.roleBadge}>
+              <Text style={styles.roleBadgeText}>{roleLabel} Portal</Text>
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Feedback Banner */}
         {feedback && (
@@ -145,8 +259,13 @@ export default function ProfileScreen() {
             {resolvedEmail || "No email set"}
           </Text>
 
-          <View style={styles.heroBadgesRow}>
-            <View style={styles.heroRolePill}>
+          <LiquidGlassGroup spacing={10} style={styles.heroBadgesRow}>
+            <LiquidGlassSurface
+              glassEffectStyle="regular"
+              tintColor="#EEF2FF"
+              style={styles.heroRolePillBase}
+              fallbackStyle={styles.heroRolePillFallback}
+            >
               <Ionicons
                 name={
                   role === "admin"
@@ -157,19 +276,25 @@ export default function ProfileScreen() {
                 color="#4F46E5"
               />
               <Text style={styles.heroRoleText}>{roleLabel}</Text>
-            </View>
+            </LiquidGlassSurface>
 
             <Pressable
               style={({ pressed }) => [
-                styles.editProfilePill,
                 pressed && styles.editProfilePillPressed,
               ]}
               onPress={handleOpenEditProfile}
             >
-              <Ionicons name="create-outline" size={14} color="#334155" />
-              <Text style={styles.editProfileText}>Edit Profile</Text>
+              <LiquidGlassSurface
+                glassEffectStyle="regular"
+                isInteractive
+                style={styles.editProfilePillBase}
+                fallbackStyle={styles.editProfilePillFallback}
+              >
+                <Ionicons name="create-outline" size={14} color="#334155" />
+                <Text style={styles.editProfileText}>Edit Profile</Text>
+              </LiquidGlassSurface>
             </Pressable>
-          </View>
+          </LiquidGlassGroup>
         </View>
 
         {/* Account Details Card */}
@@ -211,7 +336,17 @@ export default function ProfileScreen() {
 
         {/* Preferences & Security Card */}
         <View style={styles.sectionCard}>
-          <Text style={styles.sectionLabel}>PREFERENCES & SECURITY</Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={[styles.sectionLabel, styles.sectionLabelInRow]}>
+              PREFERENCES & SECURITY
+            </Text>
+            <NativeMoreMenu
+              title="Settings"
+              accessibilityLabel="Settings options"
+              actions={settingsMenuActions}
+              size={32}
+            />
+          </View>
 
           <View style={styles.rowItem}>
             <View style={styles.rowLeft}>
@@ -293,6 +428,44 @@ export default function ProfileScreen() {
 
         <Text style={styles.versionText}>Student Attendance App · v1.0.0</Text>
       </ScrollView>
+  );
+
+  if (isIos) {
+    return (
+      <>
+        <Stack.Header
+          transparent
+          blurEffect={!useGlass ? "systemChromeMaterial" : undefined}
+          style={{ color: "#4F46E5", shadowColor: "transparent" }}
+          largeStyle={{
+            backgroundColor: "transparent",
+            shadowColor: "transparent",
+          }}
+        />
+        <Stack.Title
+          large
+          style={{ color: "#0F172A" }}
+          largeStyle={{ color: "#0F172A" }}
+        >
+          Profile
+        </Stack.Title>
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button
+            icon="square.and.pencil"
+            accessibilityLabel="Edit Profile"
+            onPress={handleOpenEditProfile}
+          />
+        </Stack.Toolbar>
+        <StatusBar style="dark" />
+        {scrollView}
+      </>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={["top"]}>
+      <StatusBar style="dark" />
+      {scrollView}
     </SafeAreaView>
   );
 }
@@ -305,11 +478,17 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
+  scrollViewIos: {
+    backgroundColor: "#F8FAFC",
+  },
   contentContainer: {
     flexGrow: 1,
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 36,
+  },
+  contentContainerIos: {
+    paddingTop: 8,
   },
   pageHeader: {
     flexDirection: "row",
@@ -409,31 +588,35 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
-  heroRolePill: {
+  heroRolePillBase: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "#EEF2FF",
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
+  },
+  heroRolePillFallback: {
+    backgroundColor: "#EEF2FF",
   },
   heroRoleText: {
     fontSize: 12,
     fontWeight: "700",
     color: "#4F46E5",
   },
-  editProfilePill: {
+  editProfilePillBase: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "#F1F5F9",
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
   },
+  editProfilePillFallback: {
+    backgroundColor: "#F1F5F9",
+  },
   editProfilePillPressed: {
-    backgroundColor: "#E2E8F0",
+    opacity: 0.85,
   },
   editProfileText: {
     fontSize: 12,
@@ -462,12 +645,22 @@ const styles = StyleSheet.create({
       },
     }),
   },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8,
+    gap: 12,
+  },
   sectionLabel: {
     fontSize: 11,
     fontWeight: "700",
     color: "#64748B",
     letterSpacing: 0.8,
     marginBottom: 10,
+  },
+  sectionLabelInRow: {
+    marginBottom: 0,
   },
   rowItem: {
     flexDirection: "row",

@@ -12,6 +12,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { router, type Href } from "expo-router";
+import {
+  LiquidGlassSurface,
+  supportsLiquidGlass,
+} from "@/components/LiquidGlassSurface";
 import { UserAvatar } from "@/components/UserAvatar";
 import { formatRoleLabel, useAuth } from "@/context/auth-context";
 import { useClasses } from "@/context/classes-context";
@@ -37,6 +41,7 @@ export default function HomeScreen() {
 
   const teacherName = displayName || user?.displayName || "Teacher";
   const roleLabel = formatRoleLabel(role);
+  const useGlass = supportsLiquidGlass();
 
   const totalClasses = classes.length;
   const completedCount = classes.filter((item) => item.isMarked).length;
@@ -87,6 +92,7 @@ export default function HomeScreen() {
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.contentContainer}
+        contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
       >
         {/* Top Header */}
@@ -95,9 +101,14 @@ export default function HomeScreen() {
             <View style={styles.dateRow}>
               <Ionicons name="calendar-outline" size={14} color="#64748B" />
               <Text style={styles.dateText}>{getFormattedDate()}</Text>
-              <View style={styles.rolePill}>
+              <LiquidGlassSurface
+                glassEffectStyle="regular"
+                tintColor="#EEF2FF"
+                style={styles.rolePill}
+                fallbackStyle={styles.rolePillFallback}
+              >
                 <Text style={styles.rolePillText}>{roleLabel}</Text>
-              </View>
+              </LiquidGlassSurface>
             </View>
             <Text style={styles.greeting}>
               {getGreeting()}, {teacherName}
@@ -146,7 +157,12 @@ export default function HomeScreen() {
         {/* Primary Action Banner */}
         <View style={styles.actionBanner}>
           <View style={styles.actionBannerContent}>
-            <View style={styles.actionBannerIconWrap}>
+            <LiquidGlassSurface
+              glassEffectStyle="clear"
+              tintColor="rgba(255, 255, 255, 0.22)"
+              style={styles.actionBannerIconWrap}
+              fallbackStyle={styles.actionBannerIconFallback}
+            >
               <Ionicons
                 name={
                   totalClasses === 0
@@ -156,9 +172,9 @@ export default function HomeScreen() {
                       : "checkmark-circle"
                 }
                 size={24}
-                color="#4F46E5"
+                color={useGlass ? "#FFFFFF" : "#4F46E5"}
               />
-            </View>
+            </LiquidGlassSurface>
             <View style={styles.actionBannerTextWrap}>
               <Text style={styles.actionBannerTitle}>
                 {isLoading
@@ -184,15 +200,32 @@ export default function HomeScreen() {
           {totalClasses > 0 && !isLoading && (
             <Pressable
               style={({ pressed }) => [
-                styles.actionBannerButton,
+                styles.actionBannerButtonWrap,
                 pressed && styles.actionBannerButtonPressed,
               ]}
               onPress={openNextPendingClass}
             >
-              <Text style={styles.actionBannerButtonText}>
-                {pendingCount > 0 ? "Take Attendance" : "Review Classes"}
-              </Text>
-              <Ionicons name="arrow-forward" size={16} color="#4F46E5" />
+              <LiquidGlassSurface
+                glassEffectStyle="clear"
+                isInteractive
+                tintColor="rgba(255, 255, 255, 0.24)"
+                style={styles.actionBannerButton}
+                fallbackStyle={styles.actionBannerButtonFallback}
+              >
+                <Text
+                  style={[
+                    styles.actionBannerButtonText,
+                    useGlass && styles.actionBannerButtonTextGlass,
+                  ]}
+                >
+                  {pendingCount > 0 ? "Take Attendance" : "Review Classes"}
+                </Text>
+                <Ionicons
+                  name="arrow-forward"
+                  size={16}
+                  color={useGlass ? "#FFFFFF" : "#4F46E5"}
+                />
+              </LiquidGlassSurface>
             </Pressable>
           )}
         </View>
@@ -424,13 +457,15 @@ const styles = StyleSheet.create({
     color: "#64748B",
   },
   rolePill: {
-    backgroundColor: "#EEF2FF",
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 12,
+    marginLeft: 4,
+  },
+  rolePillFallback: {
+    backgroundColor: "#EEF2FF",
     borderWidth: 1,
     borderColor: "#E0E7FF",
-    marginLeft: 4,
   },
   rolePillText: {
     fontSize: 11,
@@ -522,9 +557,11 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: "#EEF2FF",
     alignItems: "center",
     justifyContent: "center",
+  },
+  actionBannerIconFallback: {
+    backgroundColor: "#EEF2FF",
   },
   actionBannerTextWrap: {
     flex: 1,
@@ -540,23 +577,31 @@ const styles = StyleSheet.create({
     color: "#E0E7FF",
     lineHeight: 18,
   },
+  actionBannerButtonWrap: {
+    marginTop: 14,
+    borderRadius: 12,
+  },
   actionBannerButton: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#FFFFFF",
     borderRadius: 12,
     paddingVertical: 11,
-    marginTop: 14,
     gap: 6,
   },
+  actionBannerButtonFallback: {
+    backgroundColor: "#FFFFFF",
+  },
   actionBannerButtonPressed: {
-    backgroundColor: "#F1F5F9",
+    opacity: 0.88,
   },
   actionBannerButtonText: {
     fontSize: 14,
     fontWeight: "700",
     color: "#4F46E5",
+  },
+  actionBannerButtonTextGlass: {
+    color: "#FFFFFF",
   },
   statsRow: {
     flexDirection: "row",

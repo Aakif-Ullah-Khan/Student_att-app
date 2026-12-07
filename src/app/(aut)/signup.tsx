@@ -13,6 +13,11 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import {
+  LiquidGlassGroup,
+  LiquidGlassSurface,
+} from "@/components/LiquidGlassSurface";
+import { PlatformSymbol } from "@/components/PlatformSymbol";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
 
@@ -82,27 +87,53 @@ export default function SignupScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* Top Bar with Back Button */}
-          <View style={styles.topBar}>
+          <LiquidGlassGroup spacing={12} style={styles.topBar}>
             <Pressable
               onPress={() => (router.canGoBack() ? router.back() : router.push("/login"))}
               style={({ pressed }) => [
-                styles.backButton,
                 pressed && styles.backButtonPressed,
               ]}
               hitSlop={8}
             >
-              <Text style={styles.backButtonIcon}>‹</Text>
+              <LiquidGlassSurface
+                glassEffectStyle="regular"
+                isInteractive
+                style={styles.backButton}
+                fallbackStyle={styles.backButtonFallback}
+              >
+                <PlatformSymbol
+                  sf="chevron.left"
+                  ionicon="chevron-back"
+                  size={20}
+                  color="#334155"
+                />
+              </LiquidGlassSurface>
             </Pressable>
-            <View style={styles.badgeContainer}>
+            <LiquidGlassSurface
+              glassEffectStyle="regular"
+              tintColor="#EEF2FF"
+              style={styles.badgeContainer}
+              fallbackStyle={styles.badgeContainerFallback}
+            >
               <Text style={styles.badgeText}>Teacher Registration</Text>
-            </View>
-          </View>
+            </LiquidGlassSurface>
+          </LiquidGlassGroup>
 
           {/* Header Title Section */}
           <View style={styles.header}>
-            <View style={styles.logoCircle}>
-              <Text style={styles.logoIcon}>👨‍🏫</Text>
-            </View>
+            <LiquidGlassSurface
+              glassEffectStyle="regular"
+              tintColor="#EEF2FF"
+              style={styles.logoCircle}
+              fallbackStyle={styles.logoCircleFallback}
+            >
+              <PlatformSymbol
+                sf="person.crop.circle.badge.checkmark"
+                ionicon="person-add"
+                size={30}
+                color="#4F46E5"
+              />
+            </LiquidGlassSurface>
             <Text style={styles.title}>Create Account</Text>
             <Text style={styles.subtitle}>
               Register as a teacher to take attendance and manage your class records
@@ -112,7 +143,12 @@ export default function SignupScreen() {
           {/* Disabled Registration Notice */}
           {signupDisabled && (
             <View style={styles.errorBanner}>
-              <Text style={styles.errorIcon}>🔒</Text>
+              <PlatformSymbol
+                sf="lock.fill"
+                ionicon="lock-closed"
+                size={16}
+                color="#B91C1C"
+              />
               <Text style={styles.errorMessage}>
                 New teacher registration is currently disabled by your school
                 administrator.
@@ -123,7 +159,12 @@ export default function SignupScreen() {
           {/* Error Banner */}
           {errorMessage && (
             <View style={styles.errorBanner}>
-              <Text style={styles.errorIcon}>⚠️</Text>
+              <PlatformSymbol
+                sf="exclamationmark.triangle.fill"
+                ionicon="warning"
+                size={17}
+                color="#B91C1C"
+              />
               <Text style={styles.errorMessage}>{errorMessage}</Text>
             </View>
           )}
@@ -264,9 +305,11 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
+  },
+  backButtonFallback: {
+    backgroundColor: "#FFFFFF",
     borderWidth: 1,
     borderColor: "#E2E8F0",
     ...Platform.select({
@@ -285,20 +328,16 @@ const styles = StyleSheet.create({
     }),
   },
   backButtonPressed: {
-    backgroundColor: "#F1F5F9",
+    opacity: 0.8,
     transform: [{ scale: 0.96 }],
   },
-  backButtonIcon: {
-    fontSize: 28,
-    fontWeight: "300",
-    color: "#334155",
-    marginTop: -3,
-  },
   badgeContainer: {
-    backgroundColor: "#EEF2FF",
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
+  },
+  badgeContainerFallback: {
+    backgroundColor: "#EEF2FF",
     borderWidth: 1,
     borderColor: "#E0E7FF",
   },
@@ -316,15 +355,14 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: "#EEF2FF",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 12,
+  },
+  logoCircleFallback: {
+    backgroundColor: "#EEF2FF",
     borderWidth: 1.5,
     borderColor: "#C7D2FE",
-  },
-  logoIcon: {
-    fontSize: 32,
   },
   title: {
     fontSize: 26,
@@ -351,9 +389,6 @@ const styles = StyleSheet.create({
     borderColor: "#FECACA",
     marginBottom: 16,
     gap: 8,
-  },
-  errorIcon: {
-    fontSize: 16,
   },
   errorMessage: {
     flex: 1,
