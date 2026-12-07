@@ -27,6 +27,7 @@ import {
   checkInternetReachability,
   reportNetworkOffline,
   subscribeNetworkStatus,
+  wakeFirestoreNetwork,
 } from "@/lib/networkStatus";
 import {
   clearCachedUserProfile,
@@ -366,7 +367,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!currentUid || !isOnline || !hasPendingProfileSync) {
       return;
     }
-    void flushSyncOutbox(currentUid);
+    void flushSyncOutbox(currentUid, { forceWake: true });
   }, [currentUid, hasPendingProfileSync, isOnline]);
 
   const signIn = useCallback(
@@ -504,31 +505,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       await upsertSyncQueueItem(targetUid, job);
 
-      const reachable = isOnline ? await checkInternetReachability() : false;
-      if (!reachable) {
+      if (!isOnline) {
         return { queuedOffline: true };
       }
 
       try {
-        await updateProfile(currentUser, {
-          displayName: trimmedName,
-        });
-        await updateUserProfileName(targetUid, trimmedName, currentUser.email);
-        await currentUser.reload();
+        await wakeFirestoreNetwork();
+        await Promise.all([
+          updateProfile(currentUser, {
+            displayName: trimmedName,
+          }),
+          updateUserProfileName(targetUid, trimmedName, currentUser.email),
+        ]);
+        void currentUser.reload().catch(() => {});
         await removeSyncQueueItem(targetUid, jobId);
 
         const updatedUser = auth.currentUser ?? currentUser;
-        const fetchedProfile = await getUserProfile(updatedUser.uid).catch(
-          () => null
+        const resolvedRole = await resolveUserRole(
+          updatedUser,
+          optimisticProfile
         );
-        const finalProfile = fetchedProfile ?? optimisticProfile;
-        const resolvedRole = await resolveUserRole(updatedUser, finalProfile);
 
-        await saveCachedUserProfile(targetUid, finalProfile);
+        await saveCachedUserProfile(targetUid, optimisticProfile);
         setUser(updatedUser);
-        setUserProfile(finalProfile);
+        setUserProfile(optimisticProfile);
         setDisplayName(
-          finalProfile.name || updatedUser.displayName || trimmedName
+          optimisticProfile.name || updatedUser.displayName || trimmedName
         );
         setRole(resolvedRole);
 

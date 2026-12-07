@@ -221,11 +221,11 @@ export function SyncQueueModal({ visible, onClose }: SyncQueueModalProps) {
 
             <Pressable
               onPress={() => void handleManualSync()}
-              disabled={isSyncing || !isOnline}
+              disabled={isSyncing}
               style={({ pressed }) => [
                 styles.syncNowBtn,
-                (isSyncing || !isOnline) && styles.syncNowBtnDisabled,
-                pressed && isOnline && !isSyncing && styles.pressed,
+                isSyncing && styles.syncNowBtnDisabled,
+                pressed && !isSyncing && styles.pressed,
               ]}
             >
               {isSyncing ? (
@@ -234,7 +234,11 @@ export function SyncQueueModal({ visible, onClose }: SyncQueueModalProps) {
                 <Ionicons name="cloud-upload-outline" size={16} color="#FFFFFF" />
               )}
               <Text style={styles.syncNowBtnText}>
-                {isSyncing ? "Syncing..." : "Sync Now"}
+                {isSyncing
+                  ? "Syncing..."
+                  : isOnline
+                    ? "Sync Now"
+                    : "Check & Sync Now"}
               </Text>
             </Pressable>
           </View>

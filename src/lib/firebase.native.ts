@@ -39,7 +39,8 @@ function createNativeAuth(): firebaseAuth.Auth {
 function createNativeFirestore(): Firestore {
   try {
     return initializeFirestore(app, {
-      experimentalForceLongPolling: true,
+      experimentalAutoDetectLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 5 },
     });
   } catch {
     // Fallback during Fast Refresh when Firestore has already been initialized

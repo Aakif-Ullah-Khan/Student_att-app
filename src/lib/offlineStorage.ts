@@ -37,6 +37,7 @@ export interface AttendanceSyncJob {
   classDoc: ClassDoc;
   teacherName: string;
   records: Record<string, AttendanceStatus>;
+  preferUpdate?: boolean;
   queuedAt: number;
   updatedAt: number;
   attempts: number;
@@ -82,34 +83,32 @@ function isStorageAvailable(): boolean {
   return typeof window !== "undefined";
 }
 
-function serializeValue<T>(value: T): unknown {
-  return JSON.parse(
-    JSON.stringify(value, (_key, fieldValue: unknown) => {
-      if (fieldValue instanceof Timestamp) {
-        return {
-          __type: "firestore_timestamp",
-          seconds: fieldValue.seconds,
-          nanoseconds: fieldValue.nanoseconds,
-        } satisfies SerializedTimestamp;
-      }
-      if (
-        fieldValue &&
-        typeof fieldValue === "object" &&
-        "seconds" in fieldValue &&
-        "nanoseconds" in fieldValue &&
-        typeof (fieldValue as { seconds: unknown }).seconds === "number" &&
-        typeof (fieldValue as { nanoseconds: unknown }).nanoseconds === "number"
-      ) {
-        const tsLike = fieldValue as { seconds: number; nanoseconds: number };
-        return {
-          __type: "firestore_timestamp",
-          seconds: tsLike.seconds,
-          nanoseconds: tsLike.nanoseconds,
-        } satisfies SerializedTimestamp;
-      }
-      return fieldValue;
-    })
-  );
+function serializeToJson<T>(value: T): string {
+  return JSON.stringify(value, (_key, fieldValue: unknown) => {
+    if (fieldValue instanceof Timestamp) {
+      return {
+        __type: "firestore_timestamp",
+        seconds: fieldValue.seconds,
+        nanoseconds: fieldValue.nanoseconds,
+      } satisfies SerializedTimestamp;
+    }
+    if (
+      fieldValue &&
+      typeof fieldValue === "object" &&
+      "seconds" in fieldValue &&
+      "nanoseconds" in fieldValue &&
+      typeof (fieldValue as { seconds: unknown }).seconds === "number" &&
+      typeof (fieldValue as { nanoseconds: unknown }).nanoseconds === "number"
+    ) {
+      const tsLike = fieldValue as { seconds: number; nanoseconds: number };
+      return {
+        __type: "firestore_timestamp",
+        seconds: tsLike.seconds,
+        nanoseconds: tsLike.nanoseconds,
+      } satisfies SerializedTimestamp;
+    }
+    return fieldValue;
+  });
 }
 
 function deserializeValue<T>(rawJson: string): T {
@@ -146,7 +145,7 @@ async function writeStorage<T>(key: string, value: T): Promise<void> {
     return;
   }
   try {
-    const serialized = JSON.stringify(serializeValue(value));
+    const serialized = serializeToJson(value);
     await AsyncStorage.setItem(key, serialized);
   } catch {
     // Ignore storage quota / serialization edge failures so UI never crashes

@@ -216,8 +216,8 @@ export default function ProfileScreen() {
 
   const handleSyncNow = async () => {
     setFeedback(null);
-    const reachable = await checkInternetReachability();
-    if (!reachable) {
+    const result = await syncNow(true);
+    if (result.stoppedOffline) {
       setFeedback({
         type: "error",
         text: "You are still offline. Pending changes remain saved on this device.",
@@ -225,7 +225,6 @@ export default function ProfileScreen() {
       return;
     }
 
-    const result = await syncNow(true);
     setFeedback({
       type:
         result.failedCount > 0 || result.conflictCount > 0

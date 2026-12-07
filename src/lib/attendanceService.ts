@@ -159,6 +159,7 @@ export interface SaveClassAttendanceInput {
   teacherUid: string;
   teacherName: string;
   records: Record<string, AttendanceStatus>;
+  preferUpdate?: boolean;
 }
 
 export function sanitizeAttendanceRecords(
@@ -206,8 +207,21 @@ export function buildOptimisticAttendanceDoc({
   };
 }
 
+function getFirestoreErrorCode(error: unknown): string {
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    typeof (error as { code?: unknown }).code === "string"
+  ) {
+    return (error as { code: string }).code;
+  }
+  return "";
+}
+
 /**
  * Creates or updates `attendance/{date}_{classId}` strictly following the shared Firestore security rules.
+ * Writes in a single network roundtrip unless a permission check is needed to verify Admin locking.
  */
 export async function saveClassAttendanceToFirestore({
   date,
@@ -215,6 +229,7 @@ export async function saveClassAttendanceToFirestore({
   teacherUid,
   teacherName,
   records,
+  preferUpdate = false,
 }: SaveClassAttendanceInput): Promise<void> {
   const sessionId = buildAttendanceSessionId(date, classDoc.id);
   const sessionRef = doc(db, ATTENDANCE_COLLECTION, sessionId);
@@ -226,41 +241,51 @@ export async function saveClassAttendanceToFirestore({
   const safeSubject = (classDoc.subject.trim() || "General").slice(0, 100);
   const safeMarkerName = (teacherName.trim() || "Teacher").slice(0, 100);
 
-  const existingSnap = await getDoc(sessionRef);
-  if (existingSnap.exists()) {
-    const existingData = existingSnap.data();
-    if (existingData.isLocked === true) {
-      throw new Error(
-        "Attendance for this date has been locked by your administrator."
-      );
-    }
-
-    await updateDoc(sessionRef, {
-      className: safeClassName,
-      subject: safeSubject,
-      markedByUid: teacherUid,
-      markedByName: safeMarkerName,
-      isLocked: false,
-      summary,
-      records: sanitizedRecords,
-      updatedAt: serverTimestamp(),
-    });
-    return;
-  }
-
-  await setDoc(sessionRef, {
-    id: sessionId,
-    date,
-    classId: classDoc.id,
+  const updatePayload = {
     className: safeClassName,
     subject: safeSubject,
-    teacherId: teacherUid,
     markedByUid: teacherUid,
     markedByName: safeMarkerName,
     isLocked: false,
     summary,
     records: sanitizedRecords,
-    createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
+
+  const createPayload = {
+    id: sessionId,
+    date,
+    classId: classDoc.id,
+    teacherId: teacherUid,
+    ...updatePayload,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    if (preferUpdate) {
+      try {
+        await updateDoc(sessionRef, updatePayload);
+        return;
+      } catch (updateError) {
+        if (getFirestoreErrorCode(updateError) === "not-found") {
+          await setDoc(sessionRef, createPayload);
+          return;
+        }
+        throw updateError;
+      }
+    }
+
+    await setDoc(sessionRef, createPayload);
+  } catch (error) {
+    const code = getFirestoreErrorCode(error);
+    if (code === "permission-denied" || code === "firestore/permission-denied") {
+      const existingSnap = await getDoc(sessionRef).catch(() => null);
+      if (existingSnap?.exists() && existingSnap.data().isLocked === true) {
+        throw new Error(
+          "Attendance for this date has been locked by your administrator."
+        );
+      }
+    }
+    throw error;
+  }
 }

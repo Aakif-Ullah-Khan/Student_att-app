@@ -168,20 +168,28 @@ export async function updateUserProfileName(
   fallbackEmail?: string | null
 ): Promise<void> {
   const userRef = doc(db, USERS_COLLECTION, uid);
-  const snapshot = await getDoc(userRef);
-
-  if (!snapshot.exists()) {
-    await saveUserProfile({
-      uid,
-      name,
-      email: fallbackEmail ?? "",
-      role: DEFAULT_ROLE,
+  try {
+    await updateDoc(userRef, {
+      name: name.trim(),
+      updatedAt: serverTimestamp(),
     });
-    return;
+  } catch (error) {
+    const code =
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      typeof (error as { code?: unknown }).code === "string"
+        ? (error as { code: string }).code
+        : "";
+    if (code === "not-found") {
+      await saveUserProfile({
+        uid,
+        name,
+        email: fallbackEmail ?? "",
+        role: DEFAULT_ROLE,
+      });
+      return;
+    }
+    throw error;
   }
-
-  await updateDoc(userRef, {
-    name: name.trim(),
-    updatedAt: serverTimestamp(),
-  });
 }

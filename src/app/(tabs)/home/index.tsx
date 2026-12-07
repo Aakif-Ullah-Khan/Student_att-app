@@ -46,8 +46,10 @@ export default function HomeScreen() {
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await checkInternetReachability();
-      await syncNow(false);
+      const reachable = await checkInternetReachability();
+      if (reachable) {
+        await syncNow(false);
+      }
     } finally {
       setIsRefreshing(false);
     }

@@ -29,7 +29,7 @@ import {
   type StudentDoc,
 } from "@/lib/classService";
 import {
-  checkInternetReachability,
+  getNetworkStatusSnapshot,
   reportNetworkOffline,
 } from "@/lib/networkStatus";
 import {
@@ -233,21 +233,10 @@ export function ClassesProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      const reachable = await checkInternetReachability();
-      const snapshot = getOutboxSnapshot(teacherUid);
-      if (!reachable) {
-        return {
-          syncedCount: 0,
-          failedCount: snapshot.filter((i) => i.status === "failed").length,
-          conflictCount: snapshot.filter(
-            (i) => i.status === "conflict_locked"
-          ).length,
-          remainingCount: snapshot.length,
-          stoppedOffline: true,
-        };
-      }
-
-      const result = await flushSyncOutbox(teacherUid, { includeFailed });
+      const result = await flushSyncOutbox(teacherUid, {
+        includeFailed,
+        forceWake: true,
+      });
       if (result.syncedCount > 0) {
         const updatedLastSync = await loadLastSyncedAt(teacherUid);
         setLastSyncedAt(updatedLastSync ?? Date.now());
@@ -396,12 +385,14 @@ export function ClassesProvider({ children }: { children: React.ReactNode }) {
     if (!hasActiveTeacherSession || !isOnline || !hasPendingOutbox) {
       return;
     }
-    void flushSyncOutbox(teacherUid).then(async (result) => {
-      if (result.syncedCount > 0) {
-        const updated = await loadLastSyncedAt(teacherUid);
-        setLastSyncedAt(updated ?? Date.now());
+    void flushSyncOutbox(teacherUid, { forceWake: true }).then(
+      async (result) => {
+        if (result.syncedCount > 0) {
+          const updated = await loadLastSyncedAt(teacherUid);
+          setLastSyncedAt(updated ?? Date.now());
+        }
       }
-    });
+    );
   }, [hasActiveTeacherSession, hasPendingOutbox, isOnline, teacherUid]);
 
   // Subscribe to classes assigned to the currently approved teacher
@@ -745,11 +736,17 @@ export function ClassesProvider({ children }: { children: React.ReactNode }) {
       }
 
       const attendanceKey = `${teacherUid}::${todayDateKey}::${classId}`;
-      if (attendanceByKeyRef.current[attendanceKey]?.isLocked) {
+      const existingServerDoc = attendanceByKeyRef.current[attendanceKey];
+      if (existingServerDoc?.isLocked) {
         throw new Error(
           "Attendance for this date has been locked by your administrator."
         );
       }
+
+      const preferUpdate = Boolean(
+        existingServerDoc &&
+          (existingServerDoc.createdAt || existingServerDoc.updatedAt)
+      );
 
       const rawRecords: Record<string, AttendanceStatus> = {};
       for (const student of updatedStudents) {
@@ -786,6 +783,7 @@ export function ClassesProvider({ children }: { children: React.ReactNode }) {
         classDoc: targetClass,
         teacherName,
         records,
+        preferUpdate,
         queuedAt: now,
         updatedAt: now,
         attempts: 0,
@@ -801,9 +799,8 @@ export function ClassesProvider({ children }: { children: React.ReactNode }) {
         protectedIds
       );
 
-      // 3. Flush immediately if online
-      const reachable = await checkInternetReachability();
-      if (!reachable) {
+      // 3. Flush immediately if online without adding an extra external probe delay
+      if (!getNetworkStatusSnapshot().isOnline) {
         return { queuedOffline: true };
       }
 

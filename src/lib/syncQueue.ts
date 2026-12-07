@@ -7,8 +7,10 @@ import {
 import { auth } from "@/lib/firebase";
 import {
   checkInternetReachability,
+  getNetworkStatusSnapshot,
   reportNetworkOffline,
   reportNetworkOnline,
+  wakeFirestoreNetwork,
 } from "@/lib/networkStatus";
 import {
   loadSyncOutbox,
@@ -158,6 +160,7 @@ async function executeAttendanceJob(job: AttendanceSyncJob): Promise<void> {
     teacherUid: job.teacherUid,
     teacherName: job.teacherName,
     records: job.records,
+    preferUpdate: job.preferUpdate,
   });
 }
 
@@ -167,15 +170,17 @@ async function executeProfileNameJob(job: ProfileNameSyncJob): Promise<void> {
     throw new Error("Signed-in user does not match queued profile update.");
   }
 
-  await updateProfile(currentUser, {
-    displayName: job.name,
-  });
-  await updateUserProfileName(
-    currentUser.uid,
-    job.name,
-    job.email ?? currentUser.email
-  );
-  await currentUser.reload().catch(() => {});
+  await Promise.all([
+    updateProfile(currentUser, {
+      displayName: job.name,
+    }),
+    updateUserProfileName(
+      currentUser.uid,
+      job.name,
+      job.email ?? currentUser.email
+    ),
+  ]);
+  void currentUser.reload().catch(() => {});
 }
 
 async function executeSyncJob(job: SyncQueueItem): Promise<void> {
@@ -204,13 +209,19 @@ function classifyFailureStatus(error: unknown): {
   };
 }
 
+export interface FlushSyncOutboxOptions {
+  includeFailed?: boolean;
+  forceWake?: boolean;
+  checkReachability?: boolean;
+}
+
 /**
  * Flushes pending jobs in the persistent outbox for `uid`.
  * Uses a per-UID promise lock so concurrent triggers never race.
  */
 export async function flushSyncOutbox(
   uid: string,
-  options: { includeFailed?: boolean } = {}
+  options: FlushSyncOutboxOptions = {}
 ): Promise<SyncFlushResult> {
   if (!uid) {
     return {
@@ -235,6 +246,16 @@ export async function flushSyncOutbox(
 
     const targets = items.filter((item) => item.status === "pending");
     if (targets.length === 0) {
+      let stoppedOffline = false;
+      if (options.forceWake) {
+        if (!getNetworkStatusSnapshot().isOnline) {
+          const isReachable = await checkInternetReachability();
+          stoppedOffline = !isReachable;
+        } else {
+          await wakeFirestoreNetwork(true);
+        }
+      }
+
       const conflictCount = items.filter(
         (item) => item.status === "conflict_locked"
       ).length;
@@ -246,91 +267,146 @@ export async function flushSyncOutbox(
         failedCount,
         conflictCount,
         remainingCount: items.length,
-        stoppedOffline: false,
+        stoppedOffline,
       };
     }
 
-    const isReachable = await checkInternetReachability();
-    if (!isReachable) {
-      return {
-        syncedCount: 0,
-        failedCount: items.filter((i) => i.status === "failed").length,
-        conflictCount: items.filter((i) => i.status === "conflict_locked").length,
-        remainingCount: items.length,
-        stoppedOffline: true,
-      };
-    }
-
-    let syncedCount = 0;
-    let stoppedOffline = false;
-
-    for (const target of targets) {
-      // Mark active job as syncing
-      items = await persistAndEmit(
-        uid,
-        items.map((entry) =>
-          entry.id === target.id
-            ? { ...entry, status: "syncing" as const, lastError: null }
-            : entry
-        )
-      );
-
-      try {
-        await executeSyncJob(target);
-        reportNetworkOnline();
-        syncedCount += 1;
-        items = await persistAndEmit(
-          uid,
-          items.filter((entry) => entry.id !== target.id)
-        );
-      } catch (error) {
-        if (isOfflineNetworkError(error)) {
-          reportNetworkOffline();
-          stoppedOffline = true;
-          items = await persistAndEmit(
-            uid,
-            items.map((entry) =>
-              entry.id === target.id
-                ? {
-                    ...entry,
-                    status: "pending" as const,
-                    attempts: entry.attempts + 1,
-                    updatedAt: Date.now(),
-                    lastError: getFirebaseAuthErrorMessage(error),
-                  }
-                : entry
-            )
-          );
-          break;
-        }
-
-        const classified = classifyFailureStatus(error);
-        items = await persistAndEmit(
-          uid,
-          items.map((entry) =>
-            entry.id === target.id
-              ? {
-                  ...entry,
-                  status: classified.status,
-                  attempts: entry.attempts + 1,
-                  updatedAt: Date.now(),
-                  lastError: classified.message,
-                }
-              : entry
-          )
-        );
+    const shouldProbe =
+      Boolean(options.checkReachability) || !getNetworkStatusSnapshot().isOnline;
+    if (shouldProbe) {
+      const isReachable = await checkInternetReachability();
+      if (!isReachable) {
+        return {
+          syncedCount: 0,
+          failedCount: items.filter((i) => i.status === "failed").length,
+          conflictCount: items.filter((i) => i.status === "conflict_locked")
+            .length,
+          remainingCount: items.length,
+          stoppedOffline: true,
+        };
       }
     }
 
+    // Wake Firestore transport & reset any sleeping React Native backoff timers
+    await wakeFirestoreNetwork(Boolean(options.forceWake));
+
+    const targetIds = new Set(targets.map((target) => target.id));
+    await persistAndEmit(
+      uid,
+      items.map((entry) =>
+        targetIds.has(entry.id)
+          ? { ...entry, status: "syncing" as const, lastError: null }
+          : entry
+      )
+    );
+
+    type JobOutcome =
+      | { target: SyncQueueItem; kind: "synced" }
+      | { target: SyncQueueItem; kind: "offline"; message: string }
+      | {
+          target: SyncQueueItem;
+          kind: "error";
+          status: "failed" | "conflict_locked";
+          message: string;
+        };
+
+    const outcomes: JobOutcome[] = await Promise.all(
+      targets.map(async (target): Promise<JobOutcome> => {
+        try {
+          await executeSyncJob(target);
+          return { target, kind: "synced" };
+        } catch (error) {
+          if (isOfflineNetworkError(error)) {
+            return {
+              target,
+              kind: "offline",
+              message: getFirebaseAuthErrorMessage(error),
+            };
+          }
+          const classified = classifyFailureStatus(error);
+          return {
+            target,
+            kind: "error",
+            status: classified.status,
+            message: classified.message,
+          };
+        }
+      })
+    );
+
+    const outcomeById = new Map<string, JobOutcome>();
+    let syncedCount = 0;
+    let stoppedOffline = false;
+
+    for (const outcome of outcomes) {
+      outcomeById.set(outcome.target.id, outcome);
+      if (outcome.kind === "synced") {
+        syncedCount += 1;
+      } else if (outcome.kind === "offline") {
+        stoppedOffline = true;
+      }
+    }
+
+    if (stoppedOffline) {
+      reportNetworkOffline();
+    } else if (syncedCount > 0) {
+      reportNetworkOnline();
+    }
+
+    const latestItems = outboxMemory.get(uid) ?? (await loadSyncOutbox(uid));
+    const finishedAt = Date.now();
+    const nextItems: SyncQueueItem[] = [];
+
+    for (const entry of latestItems) {
+      const outcome = outcomeById.get(entry.id);
+      if (!outcome) {
+        nextItems.push(entry);
+        continue;
+      }
+
+      // Preserve newer user edits enqueued while this job was syncing
+      if (entry.updatedAt > outcome.target.updatedAt) {
+        nextItems.push(entry);
+        continue;
+      }
+
+      if (outcome.kind === "synced") {
+        continue;
+      }
+
+      if (outcome.kind === "offline") {
+        nextItems.push({
+          ...entry,
+          status: "pending",
+          attempts: entry.attempts + 1,
+          updatedAt: finishedAt,
+          lastError: outcome.message,
+        });
+        continue;
+      }
+
+      nextItems.push({
+        ...entry,
+        status: outcome.status,
+        attempts: entry.attempts + 1,
+        updatedAt: finishedAt,
+        lastError: outcome.message,
+      });
+    }
+
+    const persistedItems = await persistAndEmit(uid, nextItems);
+
     if (syncedCount > 0) {
-      await saveLastSyncedAt(uid, Date.now());
+      await saveLastSyncedAt(uid, finishedAt);
     }
 
     return {
       syncedCount,
-      failedCount: items.filter((i) => i.status === "failed").length,
-      conflictCount: items.filter((i) => i.status === "conflict_locked").length,
-      remainingCount: items.length,
+      failedCount: persistedItems.filter((i) => i.status === "failed").length,
+      conflictCount: persistedItems.filter(
+        (i) => i.status === "conflict_locked"
+      ).length,
+      remainingCount: persistedItems.length,
       stoppedOffline,
     };
   })().finally(() => {
