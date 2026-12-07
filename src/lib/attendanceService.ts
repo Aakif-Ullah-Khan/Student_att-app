@@ -9,6 +9,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { reportNetworkOnline } from "@/lib/networkStatus";
 import type { ClassDoc } from "@/lib/classService";
 
 export const ATTENDANCE_COLLECTION = "attendance";
@@ -139,6 +140,9 @@ export function subscribeTodayAttendanceForClass(
   return onSnapshot(
     doc(db, ATTENDANCE_COLLECTION, sessionId),
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkOnline();
+      }
       if (!snapshot.exists()) {
         onData(null);
         return;
@@ -157,6 +161,51 @@ export interface SaveClassAttendanceInput {
   records: Record<string, AttendanceStatus>;
 }
 
+export function sanitizeAttendanceRecords(
+  records: Record<string, AttendanceStatus>
+): Record<string, AttendanceStatus> {
+  const sanitized: Record<string, AttendanceStatus> = {};
+  for (const [studentId, status] of Object.entries(records)) {
+    if (
+      studentId &&
+      (status === "present" || status === "absent" || status === "late")
+    ) {
+      sanitized[studentId] = status;
+    }
+  }
+  return sanitized;
+}
+
+/**
+ * Builds a local optimistic AttendanceDoc so UI reflects offline saves instantaneously.
+ */
+export function buildOptimisticAttendanceDoc({
+  date,
+  classDoc,
+  teacherUid,
+  teacherName,
+  records,
+}: SaveClassAttendanceInput): AttendanceDoc {
+  const sessionId = buildAttendanceSessionId(date, classDoc.id);
+  const sanitizedRecords = sanitizeAttendanceRecords(records);
+
+  return {
+    id: sessionId,
+    date,
+    classId: classDoc.id,
+    className: (classDoc.name.trim() || "Class").slice(0, 100),
+    subject: (classDoc.subject.trim() || "General").slice(0, 100),
+    teacherId: teacherUid,
+    markedByUid: teacherUid,
+    markedByName: (teacherName.trim() || "Teacher").slice(0, 100),
+    isLocked: false,
+    summary: computeAttendanceSummary(sanitizedRecords),
+    records: sanitizedRecords,
+    createdAt: null,
+    updatedAt: null,
+  };
+}
+
 /**
  * Creates or updates `attendance/{date}_{classId}` strictly following the shared Firestore security rules.
  */
@@ -170,15 +219,7 @@ export async function saveClassAttendanceToFirestore({
   const sessionId = buildAttendanceSessionId(date, classDoc.id);
   const sessionRef = doc(db, ATTENDANCE_COLLECTION, sessionId);
 
-  const sanitizedRecords: Record<string, AttendanceStatus> = {};
-  for (const [studentId, status] of Object.entries(records)) {
-    if (
-      studentId &&
-      (status === "present" || status === "absent" || status === "late")
-    ) {
-      sanitizedRecords[studentId] = status;
-    }
-  }
+  const sanitizedRecords = sanitizeAttendanceRecords(records);
 
   const summary = computeAttendanceSummary(sanitizedRecords);
   const safeClassName = (classDoc.name.trim() || "Class").slice(0, 100);

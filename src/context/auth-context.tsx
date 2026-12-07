@@ -21,13 +21,35 @@ import {
   configureAuthPersistence,
   getAnalyticsInstance,
 } from "@/lib/firebase";
+import { isOfflineNetworkError } from "@/lib/authErrors";
 import { getUserAvatarUrl } from "@/lib/avatar";
+import {
+  checkInternetReachability,
+  reportNetworkOffline,
+  subscribeNetworkStatus,
+} from "@/lib/networkStatus";
+import {
+  clearCachedUserProfile,
+  loadCachedAppSettings,
+  loadCachedUserProfile,
+  saveCachedAppSettings,
+  saveCachedUserProfile,
+  type ProfileNameSyncJob,
+} from "@/lib/offlineStorage";
 import { DEFAULT_ROLE, formatRoleLabel, type UserRole } from "@/lib/roles";
 import {
   DEFAULT_APP_SETTINGS,
   subscribeAppSettings,
   type AppControlSettings,
 } from "@/lib/settingsService";
+import {
+  flushSyncOutbox,
+  getOutboxSnapshot,
+  hydrateSyncOutbox,
+  removeSyncQueueItem,
+  subscribeSyncOutbox,
+  upsertSyncQueueItem,
+} from "@/lib/syncQueue";
 import {
   getUserProfile,
   saveUserProfile,
@@ -77,15 +99,36 @@ interface AuthContextValue {
   isTeacherApproved: boolean;
   appSettings: AppControlSettings;
   isInitializing: boolean;
+  isOnline: boolean;
+  hasPendingProfileSync: boolean;
   signIn: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   signUp: (teacherName: string, email: string, password: string) => Promise<void>;
-  updateDisplayName: (teacherName: string) => Promise<void>;
+  updateDisplayName: (teacherName: string) => Promise<{ queuedOffline: boolean }>;
   refreshUserProfile: () => Promise<UserProfile | null>;
   resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+function applyQueuedNameIfPending(
+  uid: string,
+  profile: UserProfile | null
+): UserProfile | null {
+  if (!profile) return null;
+  const queued = getOutboxSnapshot(uid).find(
+    (item): item is ProfileNameSyncJob =>
+      item.type === "profile_name" &&
+      (item.status === "pending" || item.status === "syncing")
+  );
+  if (!queued) {
+    return profile;
+  }
+  return {
+    ...profile,
+    name: queued.name,
+  };
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -95,9 +138,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [appSettings, setAppSettings] =
     useState<AppControlSettings>(DEFAULT_APP_SETTINGS);
   const [isInitializing, setIsInitializing] = useState(true);
+  const [isOnline, setIsOnline] = useState(true);
+  const [hasPendingProfileSync, setHasPendingProfileSync] = useState(false);
 
   const isSigningUpRef = useRef(false);
   const isMountedRef = useRef(true);
+  const hasLiveSettingsRef = useRef(false);
   const profileUnsubRef = useRef<(() => void) | null>(null);
 
   const detachProfileListener = useCallback(() => {
@@ -114,27 +160,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const targetUid = firebaseUser.uid;
       profileUnsubRef.current = subscribeToUserProfile(
         targetUid,
-        async (liveProfile) => {
-          const resolvedRole = await resolveUserRole(firebaseUser, liveProfile);
+        async (liveProfile, meta) => {
+          if (!liveProfile && meta.fromCache) {
+            if (isMountedRef.current && markReadyOnFirstSnapshot) {
+              setIsInitializing(false);
+            }
+            return;
+          }
+
+          if (!liveProfile && !meta.fromCache) {
+            await clearCachedUserProfile(targetUid);
+          }
+
+          const effectiveProfile = applyQueuedNameIfPending(
+            targetUid,
+            liveProfile
+          );
+          const resolvedRole = await resolveUserRole(
+            firebaseUser,
+            effectiveProfile
+          );
           if (!isMountedRef.current || auth.currentUser?.uid !== targetUid) {
             return;
           }
 
+          if (effectiveProfile) {
+            void saveCachedUserProfile(targetUid, effectiveProfile);
+          }
+
           setUser(auth.currentUser ?? firebaseUser);
-          setUserProfile(liveProfile);
-          setDisplayName(liveProfile?.name || firebaseUser.displayName || null);
+          setUserProfile(effectiveProfile);
+          setDisplayName(
+            effectiveProfile?.name || firebaseUser.displayName || null
+          );
           setRole(resolvedRole);
 
           if (markReadyOnFirstSnapshot) {
             setIsInitializing(false);
           }
         },
-        async () => {
-          const resolvedRole = await resolveUserRole(firebaseUser, null);
+        async (error) => {
+          if (isOfflineNetworkError(error)) {
+            reportNetworkOffline();
+          }
+
+          const cached = await loadCachedUserProfile(targetUid);
+          const effectiveProfile = applyQueuedNameIfPending(targetUid, cached);
+          const resolvedRole = await resolveUserRole(
+            firebaseUser,
+            effectiveProfile
+          );
           if (!isMountedRef.current || auth.currentUser?.uid !== targetUid) {
             return;
           }
 
+          if (effectiveProfile) {
+            setUserProfile((prev) => prev ?? effectiveProfile);
+            setDisplayName(
+              (prev) =>
+                prev || effectiveProfile.name || firebaseUser.displayName || null
+            );
+          }
           setRole(resolvedRole);
           if (markReadyOnFirstSnapshot) {
             setIsInitializing(false);
@@ -147,31 +233,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const syncUserState = useCallback(async (firebaseUser: User | null) => {
     const fetchedProfile = firebaseUser
-      ? await getUserProfile(firebaseUser.uid).catch(() => null)
+      ? await getUserProfile(firebaseUser.uid).catch(async () =>
+          loadCachedUserProfile(firebaseUser.uid)
+        )
       : null;
-    const resolvedRole = await resolveUserRole(firebaseUser, fetchedProfile);
+    const effectiveProfile = firebaseUser
+      ? applyQueuedNameIfPending(firebaseUser.uid, fetchedProfile)
+      : null;
+    const resolvedRole = await resolveUserRole(firebaseUser, effectiveProfile);
+
+    if (firebaseUser && effectiveProfile) {
+      await saveCachedUserProfile(firebaseUser.uid, effectiveProfile);
+    }
 
     if (!isMountedRef.current) {
       return;
     }
 
     setUser(firebaseUser);
-    setUserProfile(fetchedProfile);
-    setDisplayName(fetchedProfile?.name || firebaseUser?.displayName || null);
+    setUserProfile(effectiveProfile);
+    setDisplayName(
+      effectiveProfile?.name || firebaseUser?.displayName || null
+    );
     setRole(resolvedRole);
   }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
     void getAnalyticsInstance();
+    void checkInternetReachability();
+
+    const unsubNetwork = subscribeNetworkStatus((snapshot) => {
+      if (isMountedRef.current) {
+        setIsOnline(snapshot.isOnline);
+      }
+    });
+
+    void loadCachedAppSettings().then((cached) => {
+      if (isMountedRef.current && cached && !hasLiveSettingsRef.current) {
+        setAppSettings(cached);
+      }
+    });
 
     const unsubSettings = subscribeAppSettings((nextSettings) => {
+      hasLiveSettingsRef.current = true;
+      void saveCachedAppSettings(nextSettings);
       if (isMountedRef.current) {
         setAppSettings(nextSettings);
       }
     });
 
-    const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
+    const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       if (isSigningUpRef.current) {
         return;
       }
@@ -185,7 +297,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUserProfile(null);
         setDisplayName(null);
         setRole(DEFAULT_ROLE);
+        setHasPendingProfileSync(false);
         setIsInitializing(false);
+        return;
+      }
+
+      await hydrateSyncOutbox(firebaseUser.uid);
+      const cachedProfile = applyQueuedNameIfPending(
+        firebaseUser.uid,
+        await loadCachedUserProfile(firebaseUser.uid)
+      );
+
+      if (!isMountedRef.current || auth.currentUser?.uid !== firebaseUser.uid) {
+        return;
+      }
+
+      if (cachedProfile) {
+        const cachedRole = await resolveUserRole(firebaseUser, cachedProfile);
+        if (!isMountedRef.current || auth.currentUser?.uid !== firebaseUser.uid) {
+          return;
+        }
+        setUser(firebaseUser);
+        setUserProfile(cachedProfile);
+        setDisplayName(cachedProfile.name || firebaseUser.displayName || null);
+        setRole(cachedRole);
+        setIsInitializing(false);
+        attachProfileListener(firebaseUser, false);
         return;
       }
 
@@ -197,10 +334,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       isMountedRef.current = false;
       detachProfileListener();
+      unsubNetwork();
       unsubSettings();
       unsubAuth();
     };
   }, [attachProfileListener, detachProfileListener]);
+
+  const currentUid = user?.uid ?? "";
+
+  useEffect(() => {
+    if (!currentUid) {
+      return;
+    }
+
+    const unsubOutbox = subscribeSyncOutbox(currentUid, (items) => {
+      if (!isMountedRef.current) return;
+      const hasProfileJob = items.some(
+        (item) =>
+          item.type === "profile_name" &&
+          (item.status === "pending" || item.status === "syncing")
+      );
+      setHasPendingProfileSync(hasProfileJob);
+    });
+
+    return () => {
+      unsubOutbox();
+    };
+  }, [currentUid]);
+
+  useEffect(() => {
+    if (!currentUid || !isOnline || !hasPendingProfileSync) {
+      return;
+    }
+    void flushSyncOutbox(currentUid);
+  }, [currentUid, hasPendingProfileSync, isOnline]);
 
   const signIn = useCallback(
     async (email: string, password: string, rememberMe = true) => {
@@ -259,21 +426,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             fetchedProfile
           );
 
+          const finalSignUpProfile: UserProfile = fetchedProfile ?? {
+            uid: updatedUser.uid,
+            name: trimmedName,
+            email: updatedUser.email ?? trimmedEmail,
+            role: resolvedRole,
+            approvalStatus: "pending",
+            isActive: false,
+            createdAt: null,
+            updatedAt: null,
+          };
+
+          await saveCachedUserProfile(updatedUser.uid, finalSignUpProfile);
           setUser(updatedUser);
-          setUserProfile(
-            fetchedProfile ?? {
-              uid: updatedUser.uid,
-              name: trimmedName,
-              email: updatedUser.email ?? trimmedEmail,
-              role: resolvedRole,
-              approvalStatus: "pending",
-              isActive: false,
-              createdAt: null,
-              updatedAt: null,
-            }
-          );
+          setUserProfile(finalSignUpProfile);
           setDisplayName(
-            fetchedProfile?.name || updatedUser.displayName || trimmedName
+            finalSignUpProfile.name || updatedUser.displayName || trimmedName
           );
           setRole(resolvedRole);
           attachProfileListener(updatedUser, false);
@@ -291,44 +459,91 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [appSettings.allowSignup, attachProfileListener]
   );
 
-  const updateDisplayName = useCallback(async (teacherName: string) => {
-    const currentUser = auth.currentUser;
-    if (!currentUser) {
-      throw new Error("No authenticated user found.");
-    }
-    const trimmedName = teacherName.trim();
-    await updateProfile(currentUser, {
-      displayName: trimmedName,
-    });
-    await updateUserProfileName(currentUser.uid, trimmedName, currentUser.email);
-    await currentUser.reload();
-    const updatedUser = auth.currentUser ?? currentUser;
-    const fetchedProfile = await getUserProfile(updatedUser.uid).catch(
-      () => null
-    );
-    const resolvedRole = await resolveUserRole(updatedUser, fetchedProfile);
+  const updateDisplayName = useCallback(
+    async (teacherName: string): Promise<{ queuedOffline: boolean }> => {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error("No authenticated user found.");
+      }
 
-    setUser(updatedUser);
-    setUserProfile((prev) =>
-      fetchedProfile ??
-      (prev
-        ? { ...prev, name: trimmedName }
-        : {
-            uid: updatedUser.uid,
-            name: trimmedName,
-            email: updatedUser.email ?? "",
-            role: resolvedRole,
-            approvalStatus: "pending",
-            isActive: false,
-            createdAt: null,
-            updatedAt: null,
-          })
-    );
-    setDisplayName(
-      fetchedProfile?.name || updatedUser.displayName || trimmedName
-    );
-    setRole(resolvedRole);
-  }, []);
+      const trimmedName = teacherName.trim();
+      const targetUid = currentUser.uid;
+      const baseProfile: UserProfile = userProfile ?? {
+        uid: targetUid,
+        name: trimmedName,
+        email: currentUser.email ?? "",
+        role,
+        approvalStatus: role === "admin" ? "approved" : "pending",
+        isActive: role === "admin",
+        createdAt: null,
+        updatedAt: null,
+      };
+      const optimisticProfile: UserProfile = {
+        ...baseProfile,
+        name: trimmedName,
+      };
+
+      setUserProfile(optimisticProfile);
+      setDisplayName(trimmedName);
+      await saveCachedUserProfile(targetUid, optimisticProfile);
+
+      const now = Date.now();
+      const jobId = `profile_name_${targetUid}`;
+      const job: ProfileNameSyncJob = {
+        id: jobId,
+        type: "profile_name",
+        teacherUid: targetUid,
+        name: trimmedName,
+        email: currentUser.email,
+        queuedAt: now,
+        updatedAt: now,
+        attempts: 0,
+        status: "pending",
+        lastError: null,
+      };
+
+      await upsertSyncQueueItem(targetUid, job);
+
+      const reachable = isOnline ? await checkInternetReachability() : false;
+      if (!reachable) {
+        return { queuedOffline: true };
+      }
+
+      try {
+        await updateProfile(currentUser, {
+          displayName: trimmedName,
+        });
+        await updateUserProfileName(targetUid, trimmedName, currentUser.email);
+        await currentUser.reload();
+        await removeSyncQueueItem(targetUid, jobId);
+
+        const updatedUser = auth.currentUser ?? currentUser;
+        const fetchedProfile = await getUserProfile(updatedUser.uid).catch(
+          () => null
+        );
+        const finalProfile = fetchedProfile ?? optimisticProfile;
+        const resolvedRole = await resolveUserRole(updatedUser, finalProfile);
+
+        await saveCachedUserProfile(targetUid, finalProfile);
+        setUser(updatedUser);
+        setUserProfile(finalProfile);
+        setDisplayName(
+          finalProfile.name || updatedUser.displayName || trimmedName
+        );
+        setRole(resolvedRole);
+
+        return { queuedOffline: false };
+      } catch (error) {
+        if (isOfflineNetworkError(error)) {
+          reportNetworkOffline();
+          return { queuedOffline: true };
+        }
+        await removeSyncQueueItem(targetUid, jobId);
+        throw error;
+      }
+    },
+    [isOnline, role, userProfile]
+  );
 
   const refreshUserProfile = useCallback(async () => {
     const currentUser = auth.currentUser;
@@ -338,11 +553,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const fetchedProfile = await getUserProfile(currentUser.uid);
-    const resolvedRole = await resolveUserRole(currentUser, fetchedProfile);
-    setUserProfile(fetchedProfile);
-    setDisplayName(fetchedProfile?.name || currentUser.displayName || null);
+    const effectiveProfile = applyQueuedNameIfPending(
+      currentUser.uid,
+      fetchedProfile
+    );
+    const resolvedRole = await resolveUserRole(currentUser, effectiveProfile);
+    if (effectiveProfile) {
+      await saveCachedUserProfile(currentUser.uid, effectiveProfile);
+    }
+    setUserProfile(effectiveProfile);
+    setDisplayName(
+      effectiveProfile?.name || currentUser.displayName || null
+    );
     setRole(resolvedRole);
-    return fetchedProfile;
+    return effectiveProfile;
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
@@ -356,6 +580,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUserProfile(null);
     setDisplayName(null);
     setRole(DEFAULT_ROLE);
+    setHasPendingProfileSync(false);
   }, [detachProfileListener]);
 
   const avatarUrl = getUserAvatarUrl({
@@ -387,6 +612,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isTeacherApproved,
         appSettings,
         isInitializing,
+        isOnline,
+        hasPendingProfileSync,
         signIn,
         signUp,
         updateDisplayName,

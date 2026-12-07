@@ -19,12 +19,16 @@ import {
   LiquidGlassGroup,
   LiquidGlassSurface,
 } from "@/components/LiquidGlassSurface";
+import {
+  OfflineNoticeBanner,
+  checkOnlineBeforeAction,
+} from "@/components/OfflineNoticeBanner";
 import { PlatformSymbol } from "@/components/PlatformSymbol";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
 
 export default function ForgotPasswordScreen() {
-  const { resetPassword } = useAuth();
+  const { resetPassword, isOnline } = useAuth();
   const [email, setEmail] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -44,6 +48,15 @@ export default function ForgotPasswordScreen() {
       return;
     }
 
+    const offlineError = await checkOnlineBeforeAction(
+      isOnline,
+      "Internet connection is required to send a password reset email."
+    );
+    if (offlineError) {
+      setErrorMessage(offlineError);
+      return;
+    }
+
     setIsLoading(true);
     try {
       await resetPassword(email);
@@ -57,6 +70,15 @@ export default function ForgotPasswordScreen() {
 
   const handleResend = async () => {
     setErrorMessage(null);
+    const offlineError = await checkOnlineBeforeAction(
+      isOnline,
+      "Internet connection is required to send a password reset email."
+    );
+    if (offlineError) {
+      Alert.alert("Offline", offlineError);
+      return;
+    }
+
     setIsLoading(true);
     try {
       await resetPassword(email);
@@ -145,6 +167,12 @@ export default function ForgotPasswordScreen() {
                   Enter your registered email address to receive a secure password reset link.
                 </Text>
               </View>
+
+              {/* Offline Notice */}
+              <OfflineNoticeBanner
+                visible={!isOnline}
+                message="You are offline. Sending a password reset link requires an active internet connection."
+              />
 
               {/* Error Banner */}
               {errorMessage && (

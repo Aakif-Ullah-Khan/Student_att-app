@@ -5,6 +5,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { reportNetworkOnline } from "@/lib/networkStatus";
 
 const SETTINGS_COLLECTION = "settings";
 const APP_CONTROL_DOC_ID = "appControl";
@@ -47,6 +48,9 @@ export function subscribeAppSettings(
   return onSnapshot(
     doc(db, SETTINGS_COLLECTION, APP_CONTROL_DOC_ID),
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkOnline();
+      }
       if (!snapshot.exists()) {
         onData(DEFAULT_APP_SETTINGS);
         return;

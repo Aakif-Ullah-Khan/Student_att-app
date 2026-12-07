@@ -12,6 +12,10 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { LiquidGlassSurface } from "@/components/LiquidGlassSurface";
+import {
+  OfflineNoticeBanner,
+  checkOnlineBeforeAction,
+} from "@/components/OfflineNoticeBanner";
 import { UserAvatar } from "@/components/UserAvatar";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
@@ -23,6 +27,7 @@ export default function PendingApprovalScreen() {
     displayName,
     approvalStatus,
     isActive,
+    isOnline,
     refreshUserProfile,
     signOut,
   } = useAuth();
@@ -59,6 +64,15 @@ export default function PendingApprovalScreen() {
 
   const handleRefreshStatus = async () => {
     setStatusMessage(null);
+    const offlineError = await checkOnlineBeforeAction(
+      isOnline,
+      "You appear to be offline. Connect to the internet to check your latest admin approval status."
+    );
+    if (offlineError) {
+      setStatusMessage(offlineError);
+      return;
+    }
+
     setIsRefreshing(true);
     try {
       const updated = await refreshUserProfile();
@@ -184,6 +198,12 @@ export default function PendingApprovalScreen() {
               </Text>
             </View>
           </View>
+
+          <OfflineNoticeBanner
+            visible={!isOnline}
+            message="You are offline. Admin approval checks require an active internet connection."
+            style={styles.offlineBanner}
+          />
 
           {statusMessage ? (
             <View style={styles.noticeBox}>
@@ -448,5 +468,9 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: {
     opacity: 0.7,
+  },
+  offlineBanner: {
+    width: "100%",
+    marginBottom: 14,
   },
 });

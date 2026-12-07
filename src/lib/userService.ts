@@ -9,6 +9,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { reportNetworkOnline } from "@/lib/networkStatus";
 import { DEFAULT_ROLE, type UserRole } from "@/lib/roles";
 
 export const USERS_COLLECTION = "users";
@@ -134,18 +135,23 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
  */
 export function subscribeToUserProfile(
   uid: string,
-  onData: (profile: UserProfile | null) => void,
+  onData: (profile: UserProfile | null, meta: { fromCache: boolean }) => void,
   onError?: (error: unknown) => void
 ): Unsubscribe {
   const userRef = doc(db, USERS_COLLECTION, uid);
   return onSnapshot(
     userRef,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkOnline();
+      }
       if (!snapshot.exists()) {
-        onData(null);
+        onData(null, { fromCache: snapshot.metadata.fromCache });
         return;
       }
-      onData(mapUserProfileSnapshot(snapshot.id, snapshot.data()));
+      onData(mapUserProfileSnapshot(snapshot.id, snapshot.data()), {
+        fromCache: snapshot.metadata.fromCache,
+      });
     },
     (error) => {
       onError?.(error);

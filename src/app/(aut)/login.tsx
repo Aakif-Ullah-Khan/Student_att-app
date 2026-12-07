@@ -14,12 +14,16 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { LiquidGlassSurface } from "@/components/LiquidGlassSurface";
+import {
+  OfflineNoticeBanner,
+  checkOnlineBeforeAction,
+} from "@/components/OfflineNoticeBanner";
 import { PlatformSymbol } from "@/components/PlatformSymbol";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
 
 export default function LoginScreen() {
-  const { signIn } = useAuth();
+  const { signIn, isOnline } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -43,6 +47,15 @@ export default function LoginScreen() {
 
     if (password.length < 6) {
       setErrorMessage("Password must be at least 6 characters.");
+      return;
+    }
+
+    const offlineError = await checkOnlineBeforeAction(
+      isOnline,
+      "You appear to be offline. Connect to the internet to sign in."
+    );
+    if (offlineError) {
+      setErrorMessage(offlineError);
       return;
     }
 
@@ -111,6 +124,12 @@ export default function LoginScreen() {
               Sign in to take attendance and manage your class records
             </Text>
           </View>
+
+          {/* Offline Notice */}
+          <OfflineNoticeBanner
+            visible={!isOnline}
+            message="You are offline. Signing in requires an active internet connection."
+          />
 
           {/* Error Banner */}
           {errorMessage && (

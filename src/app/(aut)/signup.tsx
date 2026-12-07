@@ -17,12 +17,16 @@ import {
   LiquidGlassGroup,
   LiquidGlassSurface,
 } from "@/components/LiquidGlassSurface";
+import {
+  OfflineNoticeBanner,
+  checkOnlineBeforeAction,
+} from "@/components/OfflineNoticeBanner";
 import { PlatformSymbol } from "@/components/PlatformSymbol";
 import { useAuth } from "@/context/auth-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
 
 export default function SignupScreen() {
-  const { signUp, appSettings } = useAuth();
+  const { signUp, appSettings, isOnline } = useAuth();
   const [teacherName, setTeacherName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -54,6 +58,15 @@ export default function SignupScreen() {
 
     if (password.length < 6) {
       setErrorMessage("Password must be at least 6 characters.");
+      return;
+    }
+
+    const offlineError = await checkOnlineBeforeAction(
+      isOnline,
+      "Internet connection is required to create an account."
+    );
+    if (offlineError) {
+      setErrorMessage(offlineError);
       return;
     }
 
@@ -139,6 +152,12 @@ export default function SignupScreen() {
               Register as a teacher to take attendance and manage your class records
             </Text>
           </View>
+
+          {/* Offline Notice */}
+          <OfflineNoticeBanner
+            visible={!isOnline}
+            message="You are offline. Creating a teacher account requires an active internet connection."
+          />
 
           {/* Disabled Registration Notice */}
           {signupDisabled && (

@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   ActivityIndicator,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,9 +17,11 @@ import {
   LiquidGlassSurface,
   supportsLiquidGlass,
 } from "@/components/LiquidGlassSurface";
+import { SyncStatusBanner } from "@/components/SyncStatusBanner";
 import { UserAvatar } from "@/components/UserAvatar";
 import { formatRoleLabel, useAuth } from "@/context/auth-context";
 import { useClasses } from "@/context/classes-context";
+import { checkInternetReachability } from "@/lib/networkStatus";
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -37,7 +40,18 @@ function getFormattedDate(): string {
 
 export default function HomeScreen() {
   const { displayName, user, role, appSettings } = useAuth();
-  const { classes, isLoading, errorMessage } = useClasses();
+  const { classes, isLoading, errorMessage, syncNow } = useClasses();
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      await checkInternetReachability();
+      await syncNow(false);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   const teacherName = displayName || user?.displayName || "Teacher";
   const roleLabel = formatRoleLabel(role);
@@ -94,6 +108,14 @@ export default function HomeScreen() {
         contentContainerStyle={styles.contentContainer}
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor="#4F46E5"
+            colors={["#4F46E5"]}
+          />
+        }
       >
         {/* Top Header */}
         <View style={styles.headerRow}>
@@ -126,6 +148,9 @@ export default function HomeScreen() {
             <UserAvatar size={44} borderWidth={2} borderColor="#C7D2FE" />
           </Pressable>
         </View>
+
+        {/* Offline / Sync Status Banner */}
+        <SyncStatusBanner />
 
         {/* Remote Admin Announcement Banner */}
         {showAnnouncement && (
@@ -319,50 +344,77 @@ export default function HomeScreen() {
                       ) : null}
                     </View>
 
-                    <View
-                      style={[
-                        styles.statusBadge,
-                        session.isLocked
+                    {(() => {
+                      const hasSyncConflict =
+                        session.syncStatus === "conflict_locked" ||
+                        session.syncStatus === "failed";
+                      const isQueuedOffline =
+                        session.syncStatus === "pending" ||
+                        session.syncStatus === "syncing";
+
+                      const badgeBgStyle = hasSyncConflict
+                        ? styles.statusBadgeConflict
+                        : session.isLocked
                           ? styles.statusBadgeLocked
-                          : session.isMarked
-                            ? styles.statusBadgeDone
-                            : styles.statusBadgePending,
-                      ]}
-                    >
-                      <Ionicons
-                        name={
-                          session.isLocked
-                            ? "lock-closed"
+                          : isQueuedOffline
+                            ? styles.statusBadgeQueued
+                            : session.isMarked
+                              ? styles.statusBadgeDone
+                              : styles.statusBadgePending;
+
+                      const badgeIcon = hasSyncConflict
+                        ? "alert-circle"
+                        : session.isLocked
+                          ? "lock-closed"
+                          : isQueuedOffline
+                            ? "cloud-upload-outline"
                             : session.isMarked
                               ? "checkmark-circle"
-                              : "time"
-                        }
-                        size={13}
-                        color={
-                          session.isLocked
-                            ? "#475569"
+                              : "time";
+
+                      const badgeColor = hasSyncConflict
+                        ? "#B91C1C"
+                        : session.isLocked
+                          ? "#475569"
+                          : isQueuedOffline
+                            ? "#4F46E5"
                             : session.isMarked
                               ? "#047857"
-                              : "#B45309"
-                        }
-                      />
-                      <Text
-                        style={[
-                          styles.statusBadgeText,
-                          session.isLocked
-                            ? styles.statusBadgeTextLocked
+                              : "#B45309";
+
+                      const badgeTextStyle = hasSyncConflict
+                        ? styles.statusBadgeTextConflict
+                        : session.isLocked
+                          ? styles.statusBadgeTextLocked
+                          : isQueuedOffline
+                            ? styles.statusBadgeTextQueued
                             : session.isMarked
                               ? styles.statusBadgeTextDone
-                              : styles.statusBadgeTextPending,
-                        ]}
-                      >
-                        {session.isLocked
+                              : styles.statusBadgeTextPending;
+
+                      const badgeLabel = hasSyncConflict
+                        ? "Sync Conflict"
+                        : session.isLocked
                           ? "Locked"
-                          : session.isMarked
-                            ? "Completed"
-                            : "Pending"}
-                      </Text>
-                    </View>
+                          : isQueuedOffline
+                            ? "Queued Offline"
+                            : session.isMarked
+                              ? "Completed"
+                              : "Pending";
+
+                      return (
+                        <View style={[styles.statusBadge, badgeBgStyle]}>
+                          <Ionicons
+                            name={badgeIcon}
+                            size={13}
+                            color={badgeColor}
+                          />
+                          <Text style={[styles.statusBadgeText, badgeTextStyle]}>
+                            {badgeLabel}
+                          </Text>
+                        </View>
+                      );
+                    })()}
                   </View>
 
                   <Text style={styles.classTitle}>{session.name}</Text>
@@ -777,6 +829,12 @@ const styles = StyleSheet.create({
   statusBadgeLocked: {
     backgroundColor: "#F1F5F9",
   },
+  statusBadgeQueued: {
+    backgroundColor: "#EEF2FF",
+  },
+  statusBadgeConflict: {
+    backgroundColor: "#FEF2F2",
+  },
   statusBadgeText: {
     fontSize: 12,
     fontWeight: "600",
@@ -789,6 +847,12 @@ const styles = StyleSheet.create({
   },
   statusBadgeTextLocked: {
     color: "#475569",
+  },
+  statusBadgeTextQueued: {
+    color: "#4F46E5",
+  },
+  statusBadgeTextConflict: {
+    color: "#B91C1C",
   },
   classTitle: {
     fontSize: 18,

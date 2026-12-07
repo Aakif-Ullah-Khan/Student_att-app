@@ -28,6 +28,8 @@ export default function EditProfileScreen() {
     userProfile,
     displayName,
     role,
+    isOnline,
+    hasPendingProfileSync,
     updateDisplayName,
     refreshUserProfile,
   } = useAuth();
@@ -91,11 +93,13 @@ export default function EditProfileScreen() {
 
     setIsSaving(true);
     try {
-      await updateDisplayName(name);
+      const result = await updateDisplayName(name);
       hasEditedRef.current = false;
       setFeedback({
         type: "success",
-        text: "Your name has been updated in Firestore.",
+        text: result.queuedOffline
+          ? "Updated locally. Will sync automatically when back online."
+          : "Your name has been updated in Firestore.",
       });
     } catch (error) {
       setFeedback({
@@ -188,6 +192,25 @@ export default function EditProfileScreen() {
               ) : null}
             </View>
           </View>
+
+          {(hasPendingProfileSync || !isOnline) && (
+            <View style={styles.offlineSyncBanner}>
+              <Ionicons
+                name={
+                  hasPendingProfileSync
+                    ? "cloud-upload-outline"
+                    : "cloud-offline-outline"
+                }
+                size={16}
+                color="#B45309"
+              />
+              <Text style={styles.offlineSyncText}>
+                {hasPendingProfileSync
+                  ? "Profile name update saved locally and queued for sync."
+                  : "You are offline. Saving updates locally until internet returns."}
+              </Text>
+            </View>
+          )}
 
           {/* Status Feedback Banner */}
           {feedback && (
@@ -609,5 +632,24 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+  },
+  offlineSyncBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 14,
+  },
+  offlineSyncText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "600",
+    color: "#92400E",
   },
 });

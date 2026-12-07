@@ -14,6 +14,7 @@ import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, router, useLocalSearchParams, type Href } from "expo-router";
 import { supportsLiquidGlass } from "@/components/LiquidGlassSurface";
+import { SyncStatusBanner } from "@/components/SyncStatusBanner";
 import { useAuth } from "@/context/auth-context";
 import { useClasses, type AttendanceStatus } from "@/context/classes-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
@@ -53,16 +54,21 @@ export default function ClassStudentsScreen() {
   const resolvedClassId = Array.isArray(classId) ? classId[0] : (classId ?? "");
 
   const { appSettings } = useAuth();
-  const { getClassById, saveClassAttendance, isLoading, todayDateKey } =
-    useClasses();
+  const {
+    getClassById,
+    saveClassAttendance,
+    getDraftForClass,
+    setDraftForClass,
+    clearDraftForClass,
+    isLoading,
+    todayDateKey,
+  } = useClasses();
   const classSession = getClassById(resolvedClassId);
 
-  const [draftStatuses, setDraftStatuses] = useState<
-    Record<string, AttendanceStatus>
-  >({});
+  const draftStatuses = getDraftForClass(resolvedClassId) ?? {};
   const [searchQuery, setSearchQuery] = useState("");
   const [isSaving, setIsSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [savedMode, setSavedMode] = useState<"synced" | "offline" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const isIos = Platform.OS === "ios";
@@ -176,47 +182,53 @@ export default function ClassStudentsScreen() {
 
   const handleSelectStatus = (studentId: string, status: AttendanceStatus) => {
     if (!canEdit) return;
-    setSavedNotice(false);
+    setSavedMode(null);
     setSaveError(null);
-    setDraftStatuses((prev) => ({
-      ...prev,
+    setDraftForClass(resolvedClassId, {
+      ...draftStatuses,
       [studentId]: status,
-    }));
+    });
   };
 
   const handleMarkAllPresent = () => {
     if (!canEdit) return;
-    setSavedNotice(false);
+    setSavedMode(null);
     setSaveError(null);
     const next: Record<string, AttendanceStatus> = {};
     for (const student of classSession.students) {
       next[student.id] = "present";
     }
-    setDraftStatuses(next);
+    setDraftForClass(resolvedClassId, next);
   };
 
   const handleResetChanges = () => {
     if (!canEdit || !hasDraftChanges) return;
-    setSavedNotice(false);
+    setSavedMode(null);
     setSaveError(null);
-    setDraftStatuses({});
+    clearDraftForClass(resolvedClassId);
   };
 
   const handleSaveAttendance = async () => {
     if (!canEdit) return;
-    setSavedNotice(false);
+    setSavedMode(null);
     setSaveError(null);
     setIsSaving(true);
     try {
-      await saveClassAttendance(classSession.id, effectiveStudents);
-      setDraftStatuses({});
-      setSavedNotice(true);
+      const result = await saveClassAttendance(
+        classSession.id,
+        effectiveStudents
+      );
+      setSavedMode(result.queuedOffline ? "offline" : "synced");
     } catch (error) {
       setSaveError(getFirebaseAuthErrorMessage(error));
     } finally {
       setIsSaving(false);
     }
   };
+
+  const isQueuedOffline =
+    classSession.syncStatus === "pending" ||
+    classSession.syncStatus === "syncing";
 
   const classTitle = classSession.section
     ? `${classSession.name} (${classSession.section})`
@@ -269,16 +281,44 @@ export default function ClassStudentsScreen() {
           </View>
         )}
 
+        {/* Offline / Sync Status Banner */}
+        <SyncStatusBanner />
+
         {/* Class Summary Card */}
         <View style={styles.summaryCard}>
           {isIos && (
             <View style={styles.iosSubheaderRow}>
               <Text style={styles.iosSubjectText}>{classSession.subject}</Text>
-              <View style={styles.topBarBadge}>
-                <Text style={styles.topBarBadgeText}>
-                  {classSession.studentCount} Students
-                </Text>
+              <View style={styles.iosSubheaderBadges}>
+                {isQueuedOffline && (
+                  <View style={styles.queuedBadge}>
+                    <Ionicons
+                      name="cloud-upload-outline"
+                      size={12}
+                      color="#4F46E5"
+                    />
+                    <Text style={styles.queuedBadgeText}>Queued</Text>
+                  </View>
+                )}
+                <View style={styles.topBarBadge}>
+                  <Text style={styles.topBarBadgeText}>
+                    {classSession.studentCount} Students
+                  </Text>
+                </View>
               </View>
+            </View>
+          )}
+
+          {!isIos && isQueuedOffline && (
+            <View style={styles.queuedInlineRow}>
+              <Ionicons
+                name="cloud-upload-outline"
+                size={14}
+                color="#4F46E5"
+              />
+              <Text style={styles.queuedInlineText}>
+                Saved offline — waiting to sync
+              </Text>
             </View>
           )}
 
@@ -344,13 +384,46 @@ export default function ClassStudentsScreen() {
           </View>
         )}
 
+        {/* Sync Conflict Notice */}
+        {classSession.syncError &&
+          (classSession.syncStatus === "conflict_locked" ||
+            classSession.syncStatus === "failed") && (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle" size={18} color="#B91C1C" />
+              <Text style={styles.errorBannerText}>
+                {classSession.syncError}
+              </Text>
+            </View>
+          )}
+
+        {/* Saved Draft Auto-Save Indicator */}
+        {hasDraftChanges && canEdit && (
+          <View style={styles.draftBanner}>
+            <Ionicons name="save-outline" size={16} color="#4338CA" />
+            <Text style={styles.draftBannerText}>
+              Unsaved changes auto-saved locally on this device. Tap{" "}
+              {classSession.isMarked ? "Update" : "Save"} when ready.
+            </Text>
+          </View>
+        )}
+
         {/* Saved Feedback */}
-        {savedNotice && (
+        {savedMode === "synced" && (
           <View style={styles.savedBanner}>
             <Ionicons name="checkmark-circle" size={18} color="#047857" />
             <Text style={styles.savedBannerText}>
               Attendance saved to Firestore for {classSession.name} (
               {todayDateKey}).
+            </Text>
+          </View>
+        )}
+
+        {savedMode === "offline" && (
+          <View style={styles.offlineSavedBanner}>
+            <Ionicons name="cloud-upload-outline" size={18} color="#4F46E5" />
+            <Text style={styles.offlineSavedBannerText}>
+              Saved offline for {classSession.name} ({todayDateKey}). It will
+              sync automatically when connected.
             </Text>
           </View>
         )}
@@ -696,6 +769,42 @@ const styles = StyleSheet.create({
     color: "#0F172A",
     flex: 1,
   },
+  iosSubheaderBadges: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  queuedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#EEF2FF",
+    borderWidth: 1,
+    borderColor: "#C7D2FE",
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 14,
+  },
+  queuedBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#4F46E5",
+  },
+  queuedInlineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#EEF2FF",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 10,
+  },
+  queuedInlineText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#4338CA",
+  },
   summaryCard: {
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
@@ -787,6 +896,42 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     color: "#047857",
+  },
+  offlineSavedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#EEF2FF",
+    borderColor: "#C7D2FE",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+    gap: 8,
+  },
+  offlineSavedBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#4338CA",
+  },
+  draftBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8FAFC",
+    borderColor: "#CBD5E1",
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 14,
+    gap: 8,
+  },
+  draftBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#475569",
   },
   errorBanner: {
     flexDirection: "row",

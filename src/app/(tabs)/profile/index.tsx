@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -23,21 +23,54 @@ import {
   NativeMoreMenu,
   type NativeMenuActionItem,
 } from "@/components/NativeMoreMenu";
+import {
+  SyncQueueModal,
+  formatRelativeSyncTime,
+} from "@/components/SyncQueueModal";
+import { SyncStatusBanner } from "@/components/SyncStatusBanner";
 import { UserAvatar } from "@/components/UserAvatar";
 import { formatRoleLabel, useAuth } from "@/context/auth-context";
+import { useClasses } from "@/context/classes-context";
 import { getFirebaseAuthErrorMessage } from "@/lib/authErrors";
+import { checkInternetReachability } from "@/lib/networkStatus";
+import {
+  loadTeacherPreferences,
+  saveTeacherPreferences,
+} from "@/lib/offlineStorage";
 
 export default function ProfileScreen() {
-  const { user, userProfile, displayName, role, resetPassword, signOut } =
-    useAuth();
+  const {
+    user,
+    userProfile,
+    displayName,
+    role,
+    isOnline,
+    hasPendingProfileSync,
+    resetPassword,
+    signOut,
+  } = useAuth();
+  const {
+    pendingSyncCount,
+    conflictCount,
+    isSyncing,
+    lastSyncedAt,
+    syncNow,
+    clearOfflineCache,
+  } = useClasses();
 
   const resolvedName =
     userProfile?.name || displayName || user?.displayName || "Teacher";
   const resolvedEmail = userProfile?.email || user?.email || "";
   const roleLabel = formatRoleLabel(role);
+  const effectivePendingCount = Math.max(
+    pendingSyncCount,
+    hasPendingProfileSync ? 1 : 0
+  );
 
   const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isSyncModalVisible, setIsSyncModalVisible] = useState(false);
+  const [isClearingCache, setIsClearingCache] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [dailySummaryEnabled, setDailySummaryEnabled] = useState(true);
   const [feedback, setFeedback] = useState<{
@@ -47,6 +80,47 @@ export default function ProfileScreen() {
 
   const isIos = Platform.OS === "ios";
   const useGlass = supportsLiquidGlass();
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!user?.uid) {
+      return;
+    }
+
+    void loadTeacherPreferences(user.uid).then((prefs) => {
+      if (cancelled) {
+        return;
+      }
+      setRemindersEnabled(prefs.remindersEnabled);
+      setDailySummaryEnabled(prefs.dailySummaryEnabled);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
+
+  const updatePreferences = (
+    nextReminders: boolean,
+    nextDailySummary: boolean
+  ) => {
+    setRemindersEnabled(nextReminders);
+    setDailySummaryEnabled(nextDailySummary);
+    if (user?.uid) {
+      void saveTeacherPreferences(user.uid, {
+        remindersEnabled: nextReminders,
+        dailySummaryEnabled: nextDailySummary,
+      });
+    }
+  };
+
+  const handleToggleReminders = (value: boolean) => {
+    updatePreferences(value, dailySummaryEnabled);
+  };
+
+  const handleToggleDailySummary = (value: boolean) => {
+    updatePreferences(remindersEnabled, value);
+  };
 
   const handleOpenEditProfile = () => {
     setFeedback(null);
@@ -61,6 +135,17 @@ export default function ProfileScreen() {
         text: "No email address is associated with this account.",
       });
       return;
+    }
+
+    if (!isOnline) {
+      const reachable = await checkInternetReachability();
+      if (!reachable) {
+        setFeedback({
+          type: "error",
+          text: "Internet connection is required to send a password reset email.",
+        });
+        return;
+      }
     }
 
     setIsResettingPassword(true);
@@ -95,14 +180,21 @@ export default function ProfileScreen() {
   };
 
   const confirmSignOut = () => {
+    const message =
+      effectivePendingCount > 0
+        ? `You have ${effectivePendingCount} offline change${
+            effectivePendingCount === 1 ? "" : "s"
+          } waiting to sync. Your queued offline updates will remain safely stored for this account until you sign back in.`
+        : "Are you sure you want to sign out of your account?";
+
     if (Platform.OS === "web") {
-      if (globalThis.confirm?.("Are you sure you want to sign out?") ?? true) {
+      if (globalThis.confirm?.(message) ?? true) {
         void handleSignOut();
       }
       return;
     }
 
-    Alert.alert("Sign Out", "Are you sure you want to sign out of your account?", [
+    Alert.alert("Sign Out", message, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Sign Out",
@@ -115,12 +207,81 @@ export default function ProfileScreen() {
   };
 
   const handleResetPreferences = () => {
-    setRemindersEnabled(true);
-    setDailySummaryEnabled(true);
+    updatePreferences(true, true);
     setFeedback({
       type: "success",
       text: "Settings preferences restored to default.",
     });
+  };
+
+  const handleSyncNow = async () => {
+    setFeedback(null);
+    const reachable = await checkInternetReachability();
+    if (!reachable) {
+      setFeedback({
+        type: "error",
+        text: "You are still offline. Pending changes remain saved on this device.",
+      });
+      return;
+    }
+
+    const result = await syncNow(true);
+    setFeedback({
+      type:
+        result.failedCount > 0 || result.conflictCount > 0
+          ? "error"
+          : "success",
+      text:
+        result.syncedCount > 0
+          ? `Synced ${result.syncedCount} pending ${
+              result.syncedCount === 1 ? "item" : "items"
+            }.`
+          : result.conflictCount > 0 || result.failedCount > 0
+            ? "Some offline updates need review in Offline Sync & Cache."
+            : "All offline data is already up to date.",
+    });
+  };
+
+  const handleClearSyncedCache = async () => {
+    setFeedback(null);
+    setIsClearingCache(true);
+    try {
+      await clearOfflineCache();
+      setFeedback({
+        type: "success",
+        text: "Synced cache cleared. Any queued offline updates & unsaved drafts were preserved.",
+      });
+    } catch (error) {
+      setFeedback({
+        type: "error",
+        text: getFirebaseAuthErrorMessage(error),
+      });
+    } finally {
+      setIsClearingCache(false);
+    }
+  };
+
+  const confirmClearCache = () => {
+    const message =
+      "This removes downloaded classes, students, and synced attendance snapshots from local storage. Queued offline updates and unsaved drafts are never deleted.";
+
+    if (Platform.OS === "web") {
+      if (globalThis.confirm?.(message) ?? true) {
+        void handleClearSyncedCache();
+      }
+      return;
+    }
+
+    Alert.alert("Clear Synced Cache?", message, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Clear Cache",
+        style: "destructive",
+        onPress: () => {
+          void handleClearSyncedCache();
+        },
+      },
+    ]);
   };
 
   const settingsMenuActions: NativeMenuActionItem[] = [
@@ -130,6 +291,39 @@ export default function ProfileScreen() {
       sfSymbol: "person.crop.circle",
       ionicon: "person-outline",
       onPress: handleOpenEditProfile,
+    },
+    {
+      id: "offline-sync-section",
+      title: "Offline & Sync",
+      displayInline: true,
+      subactions: [
+        {
+          id: "open-sync-center",
+          title: "Open Offline Sync Center",
+          sfSymbol: "arrow.triangle.2.circlepath",
+          ionicon: "sync-outline",
+          onPress: () => setIsSyncModalVisible(true),
+        },
+        {
+          id: "sync-pending-changes",
+          title: "Sync Pending Changes",
+          sfSymbol: "icloud.and.arrow.up",
+          ionicon: "cloud-upload-outline",
+          disabled: isSyncing || effectivePendingCount === 0,
+          onPress: () => {
+            void handleSyncNow();
+          },
+        },
+        {
+          id: "clear-synced-cache",
+          title: "Clear Synced Cache",
+          sfSymbol: "trash",
+          ionicon: "trash-outline",
+          destructive: true,
+          disabled: isClearingCache,
+          onPress: confirmClearCache,
+        },
+      ],
     },
     {
       id: "preferences-section",
@@ -142,7 +336,7 @@ export default function ProfileScreen() {
           sfSymbol: "bell",
           ionicon: "notifications-outline",
           checked: remindersEnabled,
-          onPress: () => setRemindersEnabled((prev) => !prev),
+          onPress: () => handleToggleReminders(!remindersEnabled),
         },
         {
           id: "toggle-daily-summary",
@@ -150,7 +344,7 @@ export default function ProfileScreen() {
           sfSymbol: "doc.text",
           ionicon: "document-text-outline",
           checked: dailySummaryEnabled,
-          onPress: () => setDailySummaryEnabled((prev) => !prev),
+          onPress: () => handleToggleDailySummary(!dailySummaryEnabled),
         },
         {
           id: "reset-preferences",
@@ -243,6 +437,9 @@ export default function ProfileScreen() {
             </Text>
           </View>
         )}
+
+        {/* Connection & Offline Sync Status Banner */}
+        <SyncStatusBanner showWhenSynced style={styles.syncBanner} />
 
         {/* Profile Hero Card */}
         <View style={styles.heroCard}>
@@ -359,7 +556,7 @@ export default function ProfileScreen() {
             </View>
             <Switch
               value={remindersEnabled}
-              onValueChange={setRemindersEnabled}
+              onValueChange={handleToggleReminders}
               trackColor={{ false: "#CBD5E1", true: "#A5B4FC" }}
               thumbColor={remindersEnabled ? "#4F46E5" : "#F8FAFC"}
             />
@@ -378,11 +575,56 @@ export default function ProfileScreen() {
             </View>
             <Switch
               value={dailySummaryEnabled}
-              onValueChange={setDailySummaryEnabled}
+              onValueChange={handleToggleDailySummary}
               trackColor={{ false: "#CBD5E1", true: "#A5B4FC" }}
               thumbColor={dailySummaryEnabled ? "#4F46E5" : "#F8FAFC"}
             />
           </View>
+
+          <View style={styles.divider} />
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.actionRow,
+              pressed && styles.actionRowPressed,
+            ]}
+            onPress={() => setIsSyncModalVisible(true)}
+          >
+            <View style={styles.rowLeft}>
+              <Ionicons
+                name={
+                  conflictCount > 0
+                    ? "warning-outline"
+                    : effectivePendingCount > 0
+                      ? "cloud-upload-outline"
+                      : "sync-outline"
+                }
+                size={18}
+                color={
+                  conflictCount > 0
+                    ? "#B91C1C"
+                    : effectivePendingCount > 0
+                      ? "#B45309"
+                      : "#4F46E5"
+                }
+              />
+              <View>
+                <Text style={styles.actionRowText}>Offline Sync & Cache</Text>
+                <Text style={styles.actionSubtext}>
+                  {conflictCount > 0
+                    ? `${conflictCount} conflict${
+                        conflictCount === 1 ? "" : "s"
+                      } need attention`
+                    : effectivePendingCount > 0
+                      ? `${effectivePendingCount} queued update${
+                          effectivePendingCount === 1 ? "" : "s"
+                        }`
+                      : `Last synced: ${formatRelativeSyncTime(lastSyncedAt)}`}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+          </Pressable>
 
           <View style={styles.divider} />
 
@@ -413,7 +655,7 @@ export default function ProfileScreen() {
             pressed && styles.signOutButtonPressed,
             isSigningOut && styles.signOutButtonDisabled,
           ]}
-          onPress={handleSignOut}
+          onPress={confirmSignOut}
           disabled={isSigningOut}
         >
           {isSigningOut ? (
@@ -458,6 +700,10 @@ export default function ProfileScreen() {
         </Stack.Toolbar>
         <StatusBar style="dark" />
         {scrollView}
+        <SyncQueueModal
+          visible={isSyncModalVisible}
+          onClose={() => setIsSyncModalVisible(false)}
+        />
       </>
     );
   }
@@ -466,6 +712,10 @@ export default function ProfileScreen() {
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
       <StatusBar style="dark" />
       {scrollView}
+      <SyncQueueModal
+        visible={isSyncModalVisible}
+        onClose={() => setIsSyncModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -708,6 +958,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
     color: "#4F46E5",
+  },
+  actionSubtext: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#64748B",
+    marginTop: 1,
+  },
+  syncBanner: {
+    marginBottom: 14,
   },
   signOutButton: {
     backgroundColor: "#EF4444",

@@ -7,6 +7,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { reportNetworkOnline } from "@/lib/networkStatus";
 
 export const CLASSES_COLLECTION = "classes";
 export const STUDENTS_SUBCOLLECTION = "students";
@@ -107,6 +108,9 @@ export function subscribeAssignedClasses(
   return onSnapshot(
     classesQuery,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkOnline();
+      }
       const items = snapshot.docs.map((docSnap) =>
         mapClassDoc(docSnap.id, docSnap.data())
       );
@@ -139,6 +143,9 @@ export function subscribeClassStudents(
   return onSnapshot(
     studentsQuery,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkOnline();
+      }
       const items = snapshot.docs.map((docSnap) =>
         mapStudentDoc(docSnap.id, classId, docSnap.data())
       );
